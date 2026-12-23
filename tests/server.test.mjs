@@ -76,11 +76,23 @@ describe('dt-portal-online server & security suite', () => {
     assert.equal(res.status, 401);
   });
 
-  it('authenticates users, protects CSRF, and never leaks password hashes', async () => {
+  it('authenticates users, protects CSRF, defaults desktop notifications on, and never leaks password hashes', async () => {
     const lee = await loginAs('lee', 'Member@2026');
     assert.equal(lee.data.user.username, 'lee');
     assert.equal(lee.data.user.role, 'member');
+    assert.equal(lee.data.user.notifyDesktop, true, 'Default user should have desktop notifications enabled');
     assert(!JSON.stringify(lee.data).includes('scrypt$'), 'Password hash leaked in API payload!');
+
+    const admin = await loginAs('makoto', 'Admin@2026');
+    const created = await req('/api/users', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { username: 'lin_test', displayName: '林測試', groupName: '第一組', role: 'member', password: 'Password@2026' },
+    });
+    assert.equal(created.res.status, 201);
+    const createdUser = created.json.bootstrap.allUsers.find((u) => u.username === 'lin_test');
+    assert.equal(createdUser.notifyDesktop, true, 'Newly created user should have desktop notifications enabled by default');
 
     // Missing CSRF token on state-changing call must return 403
     const noCsrf = await req('/api/tasks/t02/submit', {

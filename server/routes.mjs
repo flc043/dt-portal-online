@@ -236,7 +236,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const method = req.method.toUpperCase();
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.0.0' });
+    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.1.0' });
   }
 
   // Login (no prior session required)
@@ -664,7 +664,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
 
     db.prepare(
       `INSERT INTO users (id, username, display_name, group_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 0, 3, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 3, ?)`
     ).run(newId('u'), username, displayName, groupName, email, role, hashPassword(password), nowIsoMinute());
 
     return sendJson(res, 201, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });

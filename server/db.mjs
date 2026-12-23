@@ -65,7 +65,7 @@ export function initDatabase(dbPath, { adminInitPassword = process.env.ADMIN_INI
       password_hash TEXT NOT NULL,
       active INTEGER NOT NULL DEFAULT 1,
       notify_popup INTEGER NOT NULL DEFAULT 1,
-      notify_desktop INTEGER NOT NULL DEFAULT 0,
+      notify_desktop INTEGER NOT NULL DEFAULT 1,
       remind_days INTEGER NOT NULL DEFAULT 3,
       created_at TEXT NOT NULL
     );
@@ -158,11 +158,11 @@ function seedInitialData(db, adminInitPassword) {
   insertSetting.run('deptName', 'DT首頁');
   insertSetting.run('subtitle', '個人化作業追蹤・自動提醒・公司內網入口');
   insertSetting.run('updatedBy', '部門行政窗口');
-  insertSetting.run('version', '1.0.0');
+  insertSetting.run('version', '1.1.0');
 
   const insertUser = db.prepare(`
     INSERT INTO users (id, username, display_name, group_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 0, 3, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 3, ?)
   `);
 
   const seedUsers = [
@@ -246,7 +246,7 @@ function seedInitialData(db, adminInitPassword) {
 
 export function getPortalSettings(db) {
   const rows = db.prepare('SELECT key, value FROM settings').all();
-  const obj = { deptName: 'DT首頁', subtitle: '個人化作業追蹤・自動提醒・公司內網入口', updatedBy: '部門行政窗口', version: '1.0.0' };
+  const obj = { deptName: 'DT首頁', subtitle: '個人化作業追蹤・自動提醒・公司內網入口', updatedBy: '部門行政窗口', version: '1.1.0' };
   for (const r of rows) obj[r.key] = r.value;
   return obj;
 }
