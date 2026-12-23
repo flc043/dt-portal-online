@@ -99,6 +99,15 @@
     <main class="container">
       <!-- TAB 1: 我的作業追蹤（個人化首頁） -->
       <section class="tab-panel active" id="panel-my" role="tabpanel" aria-labelledby="tab-my">
+        <div class="desktop-perm-banner hidden" id="desktopPermBanner" role="status">
+          <div class="text-sm">
+            <strong>瀏覽器桌面通知已預設啟用：</strong>請授權瀏覽器通知權限，作業到期或主管催繳時系統將自動彈出桌面通知提醒。
+          </div>
+          <div class="flex-row-sm">
+            <button class="btn btn-sm btn-primary" id="btnGrantDesktopPerm" type="button">立即授權桌面通知</button>
+            <button class="btn btn-sm" id="btnDismissDesktopPerm" type="button">稍後再說</button>
+          </div>
+        </div>
         <div class="ledger">
           <div class="ledger-cell">
             <div class="ledger-label"><span>我的待繳作業</span><span class="tag tag-slate" id="myGroupTag">-</span></div>
@@ -440,21 +449,25 @@
       <div class="fw-bold mb-6">自動提醒設定</div>
       <div class="field">
         <label class="inline-check">
-          <input type="checkbox" id="prefPopup">
+          <input type="checkbox" id="prefPopup" checked>
           登入與到期前自動跳出作業提醒視窗
         </label>
       </div>
       <div class="field">
         <label class="inline-check">
-          <input type="checkbox" id="prefDesktop">
-          啟用瀏覽器桌面通知（Web Notification API，不靠外網）
+          <input type="checkbox" id="prefDesktop" checked>
+          啟用瀏覽器桌面通知（預設啟用・Web Notification API，不靠外網）
         </label>
+        <div class="text-xs muted mt-4" id="desktopPermStatus">瀏覽器權限狀態：檢查中…</div>
       </div>
       <div class="field">
         <label for="prefRemindDays">提前提醒天數（1–14 天）</label>
         <input id="prefRemindDays" type="number" min="1" max="14" value="3">
       </div>
-      <button class="btn btn-sm btn-primary" id="btnSavePrefs" type="button">儲存提醒設定</button>
+      <div class="flex-row-sm">
+        <button class="btn btn-sm btn-primary" id="btnSavePrefs" type="button">儲存提醒設定</button>
+        <button class="btn btn-sm" id="btnTestDesktopNotif" type="button">發送測試桌面通知</button>
+      </div>
 
       <div class="divider-top">
         <div class="fw-bold mb-6">修改登入密碼</div>

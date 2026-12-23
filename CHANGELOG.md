@@ -3,6 +3,11 @@
 All notable changes to `dt-portal-online` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) and [Semantic Versioning](https://semver.org/lang/zh-TW/).
 
+## [1.1.0] - 2026-12-23
+### Changed
+- 全體既有與新建帳號預設啟用**瀏覽器桌面通知**（`notifyDesktop: true` / SQLite `notify_desktop DEFAULT 1`）。
+- 登入互動時自動請求瀏覽器通知授權；若尚未授權，於「我的作業追蹤」頂部顯示一鍵授權橫幅，並於「提醒與密碼」新增權限狀態顯示與「發送測試桌面通知」按鈕。
+
 ## [1.0.0] - 2026-12-23
 ### Added
 - 建立獨立內網線上版專案 `dt-portal-online`（Node.js 22 內建 `node:sqlite` + 原生 HTTP 伺服器，零第三方相依套件、零外網帳號依賴）。

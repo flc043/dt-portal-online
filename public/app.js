@@ -149,6 +149,63 @@ function maybeFireDesktopNotifications(urgentItems) {
   }
 }
 
+function updateDesktopPermUI() {
+  const user = state.bootstrap?.user;
+  const banner = document.getElementById('desktopPermBanner');
+  const statusEl = document.getElementById('desktopPermStatus');
+
+  if (typeof Notification === 'undefined') {
+    if (banner) banner.classList.add('hidden');
+    if (statusEl) statusEl.textContent = '瀏覽器權限狀態：目前瀏覽器不支援桌面通知';
+    return;
+  }
+
+  const perm = Notification.permission;
+  if (statusEl) {
+    statusEl.textContent =
+      perm === 'granted'
+        ? '瀏覽器權限狀態：已授權（到期與催繳時將自動彈出桌面通知）'
+        : perm === 'denied'
+          ? '瀏覽器權限狀態：已被瀏覽器封鎖（請於網址列左側網站設定重新允許通知）'
+          : '瀏覽器權限狀態：尚未授權（點擊下方「發送測試桌面通知」或上方授權按鈕即可啟用）';
+  }
+
+  if (banner) {
+    const shouldShow = Boolean(user?.notifyDesktop && perm === 'default' && !state.desktopBannerDismissed);
+    banner.classList.toggle('hidden', !shouldShow);
+  }
+}
+
+async function requestDesktopPermissionInteractive({ silentToast = false } = {}) {
+  if (typeof Notification === 'undefined') {
+    if (!silentToast) showToast('目前瀏覽器不支援桌面通知');
+    return 'unsupported';
+  }
+  if (Notification.permission === 'granted') {
+    updateDesktopPermUI();
+    return 'granted';
+  }
+  if (Notification.permission === 'denied') {
+    updateDesktopPermUI();
+    if (!silentToast) showToast('通知已被瀏覽器封鎖，請於網址列網站設定中允許通知');
+    return 'denied';
+  }
+  try {
+    const perm = await Notification.requestPermission();
+    updateDesktopPermUI();
+    if (perm === 'granted') {
+      maybeFireDesktopNotifications(getUrgentPersonalReminders());
+      if (!silentToast) showToast('已成功授權瀏覽器桌面通知！');
+    } else if (!silentToast) {
+      showToast('尚未授權桌面通知，仍會使用站內提醒視窗');
+    }
+    return perm;
+  } catch {
+    updateDesktopPermUI();
+    return 'default';
+  }
+}
+
 function openAutoReminderModal({ force = false } = {}) {
   if (!state.bootstrap) return;
   const user = state.bootstrap.user;
@@ -561,11 +618,17 @@ function renderNotificationsModal() {
 }
 
 /* ===== AUTH LIFECYCLE ===== */
-function enterAuthenticatedView(bootstrap, { triggerReminder = true } = {}) {
+function enterAuthenticatedView(bootstrap, { triggerReminder = true, fromUserGesture = false } = {}) {
   state.bootstrap = bootstrap;
+  state.desktopBannerDismissed = false;
   document.getElementById('loginView').classList.add('hidden');
   document.getElementById('appShell').classList.remove('hidden');
   renderApp();
+  updateDesktopPermUI();
+
+  if (fromUserGesture && bootstrap.user?.notifyDesktop && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+    requestDesktopPermissionInteractive({ silentToast: true });
+  }
 
   if (triggerReminder) {
     setTimeout(() => openAutoReminderModal({ force: false }), 250);
@@ -577,6 +640,7 @@ function enterAuthenticatedView(bootstrap, { triggerReminder = true } = {}) {
     if (latest) {
       state.bootstrap = latest;
       renderApp();
+      updateDesktopPermUI();
       openAutoReminderModal({ force: false });
     }
   }, 5 * 60 * 1000);
@@ -602,7 +666,7 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
 
   try {
     const data = await api.login(username, password);
-    enterAuthenticatedView(data, { triggerReminder: true });
+    enterAuthenticatedView(data, { triggerReminder: true, fromUserGesture: true });
     showToast(`歡迎回來，${data.user.displayName}`);
   } catch (err) {
     errEl.textContent = err.message || '登入失敗';
@@ -618,7 +682,7 @@ document.getElementById('demoAccountsBox').addEventListener('click', async (e) =
   const pwd = uname === 'makoto' ? 'Admin@2026' : 'Member@2026';
   try {
     const data = await api.login(uname, pwd);
-    enterAuthenticatedView(data, { triggerReminder: true });
+    enterAuthenticatedView(data, { triggerReminder: true, fromUserGesture: true });
     showToast(`已以體驗帳號「${data.user.displayName}」登入`);
   } catch (err) {
     showToast(err.message);
@@ -749,6 +813,15 @@ document.getElementById('notifList').addEventListener('click', async (e) => {
   renderApp();
 });
 
+// Desktop permission banner buttons
+document.getElementById('btnGrantDesktopPerm').addEventListener('click', () => {
+  requestDesktopPermissionInteractive({ silentToast: false });
+});
+document.getElementById('btnDismissDesktopPerm').addEventListener('click', () => {
+  state.desktopBannerDismissed = true;
+  updateDesktopPermUI();
+});
+
 // Personal settings & password change
 document.getElementById('btnOpenSettings').addEventListener('click', () => {
   const u = state.bootstrap.user;
@@ -757,17 +830,16 @@ document.getElementById('btnOpenSettings').addEventListener('click', () => {
   document.getElementById('prefRemindDays').value = String(u.remindDays || 3);
   document.getElementById('pwdCurrent').value = '';
   document.getElementById('pwdNew').value = '';
+  updateDesktopPermUI();
   settingsDialog.showModal();
 });
 document.getElementById('btnCloseSettingsDialog').addEventListener('click', () => settingsDialog.close());
 document.getElementById('btnSavePrefs').addEventListener('click', async () => {
   let notifyDesktop = document.getElementById('prefDesktop').checked;
   if (notifyDesktop && typeof Notification !== 'undefined' && Notification.permission === 'default') {
-    const perm = await Notification.requestPermission();
+    const perm = await requestDesktopPermissionInteractive({ silentToast: true });
     if (perm !== 'granted') {
-      notifyDesktop = false;
-      document.getElementById('prefDesktop').checked = false;
-      showToast('瀏覽器未允許桌面通知，已維持關閉');
+      showToast('瀏覽器尚未授權桌面通知，系統已保留啟用偏好並將於授權後生效');
     }
   }
   const res = await api.updatePreferences({
@@ -776,7 +848,21 @@ document.getElementById('btnSavePrefs').addEventListener('click', async () => {
     remindDays: Number(document.getElementById('prefRemindDays').value) || 3,
   });
   if (res.user) state.bootstrap.user = res.user;
+  updateDesktopPermUI();
   showToast('個人提醒設定已儲存');
+});
+document.getElementById('btnTestDesktopNotif').addEventListener('click', async () => {
+  const perm = await requestDesktopPermissionInteractive({ silentToast: false });
+  if (perm === 'granted') {
+    try {
+      new Notification(`${state.bootstrap?.settings?.deptName || 'DT首頁'} 桌面通知測試`, {
+        body: '瀏覽器桌面通知運作正常！作業到期或收到催繳時將會自動提醒你。',
+      });
+      showToast('已發送測試桌面通知');
+    } catch {
+      showToast('瀏覽器環境不允許直接建立桌面通知');
+    }
+  }
 });
 document.getElementById('btnChangePassword').addEventListener('click', async () => {
   try {

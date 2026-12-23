@@ -90,6 +90,19 @@ button, input, select, textarea { font-family: inherit; }
   color: #fff8eb;
 }
 
+.desktop-perm-banner {
+  background: var(--accent-wash);
+  border: 1px solid #c6d9df;
+  border-left: 4px solid var(--accent);
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 /* Login View */
 .login-shell {
   min-height: calc(100vh - 34px);

@@ -4,7 +4,7 @@
  * - GitHub Pages 線上體驗模式：偵測無後端時自動啟用本機模擬，供線上操作與展示
  */
 
-const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1';
+const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_1';
 const DEMO_SESSION_KEY = 'dt_portal_online_demo_uid_v1';
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -34,15 +34,15 @@ function createDemoSeed() {
       deptName: 'DT首頁',
       subtitle: '個人化作業追蹤・自動提醒・公司內網入口',
       updatedBy: '部門行政窗口',
-      version: '1.0.0',
+      version: '1.1.0',
     },
     users: [
-      { id: 'u_admin', username: 'makoto', displayName: 'Makoto（管理員）', groupName: '行政組', email: 'makoto@intranet.local', role: 'admin', demoPass: 'Admin@2026', active: true, notifyPopup: true, notifyDesktop: false, remindDays: 3, createdAt: now },
-      { id: 'u_wang', username: 'wang', displayName: '王小明', groupName: '第一組', email: 'wang@intranet.local', role: 'leader', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: false, remindDays: 3, createdAt: now },
-      { id: 'u_chen', username: 'chen', displayName: '陳大華', groupName: '第一組', email: 'chen@intranet.local', role: 'member', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: false, remindDays: 3, createdAt: now },
-      { id: 'u_chang', username: 'chang', displayName: '張志豪', groupName: '第二組', email: 'chang@intranet.local', role: 'leader', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: false, remindDays: 3, createdAt: now },
-      { id: 'u_lee', username: 'lee', displayName: '李俊傑', groupName: '第二組', email: 'lee@intranet.local', role: 'member', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: false, remindDays: 3, createdAt: now },
-      { id: 'u_wu', username: 'wu', displayName: '吳佩珊', groupName: '行政組', email: 'wu@intranet.local', role: 'member', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: false, remindDays: 3, createdAt: now },
+      { id: 'u_admin', username: 'makoto', displayName: 'Makoto（管理員）', groupName: '行政組', email: 'makoto@intranet.local', role: 'admin', demoPass: 'Admin@2026', active: true, notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: now },
+      { id: 'u_wang', username: 'wang', displayName: '王小明', groupName: '第一組', email: 'wang@intranet.local', role: 'leader', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: now },
+      { id: 'u_chen', username: 'chen', displayName: '陳大華', groupName: '第一組', email: 'chen@intranet.local', role: 'member', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: now },
+      { id: 'u_chang', username: 'chang', displayName: '張志豪', groupName: '第二組', email: 'chang@intranet.local', role: 'leader', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: now },
+      { id: 'u_lee', username: 'lee', displayName: '李俊傑', groupName: '第二組', email: 'lee@intranet.local', role: 'member', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: now },
+      { id: 'u_wu', username: 'wu', displayName: '吳佩珊', groupName: '行政組', email: 'wu@intranet.local', role: 'member', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: now },
     ],
     tasks: [
       {
@@ -373,7 +373,7 @@ export class PortalApiClient {
     db.users.push({
       id: uid('u'), username, displayName: payload.displayName, groupName: payload.groupName || '未分組',
       email: '', role: payload.role || 'member', demoPass: payload.password, active: true,
-      notifyPopup: true, notifyDesktop: false, remindDays: 3, createdAt: nowTimestamp(),
+      notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: nowTimestamp(),
     });
     saveDemoDb(db);
     return buildDemoBootstrap(db, sessionStorage.getItem(DEMO_SESSION_KEY));
