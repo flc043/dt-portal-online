@@ -1,0 +1,24 @@
+# 環境變數與機密檔案
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.crt
+secrets.*
+
+# 執行期資料庫與暫存檔
+data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.log
+*.tmp
+
+# 系統與相依目錄
+node_modules/
+.DS_Store
+Thumbs.db
+desktop.ini
