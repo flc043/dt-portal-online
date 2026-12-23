@@ -1,0 +1,731 @@
+/**
+ * REST API 路由與授權控管模組（嚴格 RBAC、輸入驗證、CSRF 防護、參數化查詢）
+ */
+import {
+  SESSION_COOKIE_NAME,
+  buildClearSessionCookie,
+  buildSessionCookie,
+  generateSessionTokens,
+  hashPassword,
+  hashSessionToken,
+  parseCookies,
+  validatePasswordStrength,
+  verifyPassword,
+} from './auth.mjs';
+import {
+  getPortalSettings,
+  newId,
+  nowIsoMinute,
+  sanitizeUrl,
+  sanitizeUserPublic,
+  todayDateStr,
+} from './db.mjs';
+
+const MAX_BODY_BYTES = 256 * 1024;
+
+export class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function sendJson(res, status, payload, extraHeaders = {}) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...extraHeaders,
+  });
+  res.end(body);
+}
+
+export async function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new HttpError(413, '請求內容過大'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          return reject(new HttpError(400, 'JSON 格式須為物件'));
+        }
+        resolve(parsed);
+      } catch {
+        reject(new HttpError(400, '無法解析 JSON 請求內容'));
+      }
+    });
+    req.on('error', () => reject(new HttpError(400, '讀取請求失敗')));
+  });
+}
+
+function getClientIp(req) {
+  return req.socket?.remoteAddress || 'unknown';
+}
+
+function getAuthContext(db, req) {
+  const cookies = parseCookies(req.headers.cookie);
+  const rawToken = cookies.get(SESSION_COOKIE_NAME);
+  if (!rawToken) return null;
+
+  const tokenHash = hashSessionToken(rawToken);
+  const nowMs = Date.now();
+  const row = db
+    .prepare(
+      `SELECT s.id AS session_id, s.csrf_token, s.expires_at, u.*
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`
+    )
+    .get(tokenHash, nowMs);
+
+  if (!row) return null;
+  return {
+    sessionId: row.session_id,
+    csrfToken: row.csrf_token,
+    user: sanitizeUserPublic(row),
+  };
+}
+
+function assertAuthenticated(ctx) {
+  if (!ctx) throw new HttpError(401, '請先登入系統');
+}
+
+function assertCsrf(req, ctx) {
+  const headerToken = String(req.headers['x-csrf-token'] || '');
+  if (!ctx || !headerToken || headerToken !== ctx.csrfToken) {
+    throw new HttpError(403, 'CSRF 驗證失敗，請重新整理頁面後再試');
+  }
+}
+
+function assertManager(ctx) {
+  assertAuthenticated(ctx);
+  if (ctx.user.role !== 'admin' && ctx.user.role !== 'leader') {
+    throw new HttpError(403, '權限不足：僅限管理員或團隊主管操作');
+  }
+}
+
+function assertAdmin(ctx) {
+  assertAuthenticated(ctx);
+  if (ctx.user.role !== 'admin') {
+    throw new HttpError(403, '權限不足：僅限系統管理員操作');
+  }
+}
+
+function strField(val, { label, required = false, max = 200 } = {}) {
+  const s = String(val ?? '').trim();
+  if (required && !s) throw new HttpError(400, `請填寫${label}`);
+  if (s.length > max) throw new HttpError(400, `${label}長度不可超過 ${max} 字`);
+  return s;
+}
+
+function buildBootstrapPayload(db, ctx) {
+  const settings = getPortalSettings(db);
+  const activeUsers = db
+    .prepare('SELECT * FROM users WHERE active = 1 ORDER BY group_name ASC, display_name ASC')
+    .all()
+    .map(sanitizeUserPublic);
+
+  const taskRows = db.prepare('SELECT * FROM tasks ORDER BY created_at DESC').all();
+  const subRows = db.prepare('SELECT * FROM submissions').all();
+
+  const subsByTask = new Map();
+  for (const s of subRows) {
+    if (!subsByTask.has(s.task_id)) subsByTask.set(s.task_id, []);
+    subsByTask.get(s.task_id).push({
+      userId: s.user_id,
+      status: s.status,
+      note: s.note,
+      rejectReason: s.reject_reason,
+      submittedAt: s.submitted_at,
+      reviewedBy: s.reviewed_by,
+      reviewedAt: s.reviewed_at,
+    });
+  }
+
+  const tasks = taskRows.map((t) => {
+    const applicable = activeUsers.filter((u) => t.target_group === 'all' || u.groupName === t.target_group);
+    return {
+      id: t.id,
+      title: t.title,
+      desc: t.description,
+      taskType: t.task_type,
+      cycle: t.cycle,
+      trackerLevel: t.tracker_level,
+      targetGroup: t.target_group,
+      dueDate: t.due_date,
+      trackMissing: Boolean(t.track_missing),
+      createdBy: t.created_by,
+      createdAt: t.created_at,
+      applicableUserIds: applicable.map((u) => u.id),
+      submissions: subsByTask.get(t.id) || [],
+    };
+  });
+
+  const notifications = db
+    .prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY is_read ASC, created_at DESC LIMIT 60')
+    .all(ctx.user.id)
+    .map((n) => ({
+      id: n.id,
+      type: n.type,
+      title: n.title,
+      body: n.body,
+      taskId: n.task_id,
+      isRead: Boolean(n.is_read),
+      createdAt: n.created_at,
+    }));
+
+  const announcements = db
+    .prepare('SELECT * FROM announcements ORDER BY pinned DESC, date DESC, created_at DESC')
+    .all()
+    .map((a) => ({
+      id: a.id,
+      title: a.title,
+      content: a.content,
+      category: a.category,
+      pinned: Boolean(a.pinned),
+      author: a.author,
+      date: a.date,
+    }));
+
+  const links = db
+    .prepare('SELECT * FROM links ORDER BY created_at ASC')
+    .all()
+    .map((l) => ({
+      id: l.id,
+      title: l.title,
+      subtitle: l.subtitle,
+      type: l.type,
+      url: sanitizeUrl(l.url) ?? '#',
+    }));
+
+  const payload = {
+    mode: 'server',
+    user: ctx.user,
+    csrfToken: ctx.csrfToken,
+    settings,
+    members: activeUsers,
+    tasks,
+    notifications,
+    announcements,
+    links,
+  };
+
+  if (ctx.user.role === 'admin') {
+    payload.allUsers = db
+      .prepare('SELECT * FROM users ORDER BY active DESC, role ASC, group_name ASC, display_name ASC')
+      .all()
+      .map(sanitizeUserPublic);
+  }
+  return payload;
+}
+
+export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure = false, sessionDays = 7 }) {
+  const urlObj = new URL(req.url, 'http://localhost');
+  const pathname = urlObj.pathname;
+  const method = req.method.toUpperCase();
+
+  if (method === 'GET' && pathname === '/api/health') {
+    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.0.0' });
+  }
+
+  // Login (no prior session required)
+  if (method === 'POST' && pathname === '/api/auth/login') {
+    const body = await readJsonBody(req);
+    const username = strField(body.username, { label: '帳號', required: true, max: 64 }).toLowerCase();
+    const password = String(body.password ?? '');
+    const rlKey = `${getClientIp(req)}:${username}`;
+
+    if (rateLimiter.isBlocked(rlKey)) {
+      throw new HttpError(429, '登入失敗次數過多，請於 15 分鐘後再試');
+    }
+
+    const row = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+    if (!row || !row.active || !verifyPassword(password, row.password_hash)) {
+      rateLimiter.recordFailure(rlKey);
+      throw new HttpError(401, '帳號或密碼錯誤，或帳號已停用');
+    }
+
+    rateLimiter.reset(rlKey);
+
+    // Prune expired sessions opportunistically
+    db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
+
+    const { rawToken, tokenHash, csrfToken } = generateSessionTokens();
+    const maxAgeSec = sessionDays * 86400;
+    const expiresAt = Date.now() + maxAgeSec * 1000;
+    db.prepare(
+      'INSERT INTO sessions (id, token_hash, user_id, csrf_token, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(newId('ses'), tokenHash, row.id, csrfToken, expiresAt, Date.now());
+
+    const ctx = { csrfToken, user: sanitizeUserPublic(row) };
+    return sendJson(
+      res,
+      200,
+      buildBootstrapPayload(db, ctx),
+      { 'Set-Cookie': buildSessionCookie(rawToken, maxAgeSec, cookieSecure) }
+    );
+  }
+
+  // All remaining endpoints read auth context
+  const ctx = getAuthContext(db, req);
+
+  if (method === 'POST' && pathname === '/api/auth/logout') {
+    if (ctx) {
+      assertCsrf(req, ctx);
+      db.prepare('DELETE FROM sessions WHERE id = ?').run(ctx.sessionId);
+    }
+    return sendJson(
+      res,
+      200,
+      { ok: true },
+      { 'Set-Cookie': buildClearSessionCookie(cookieSecure) }
+    );
+  }
+
+  if (method === 'GET' && pathname === '/api/auth/session') {
+    if (!ctx) return sendJson(res, 200, { authenticated: false });
+    return sendJson(res, 200, { authenticated: true, bootstrap: buildBootstrapPayload(db, ctx) });
+  }
+
+  if (method === 'GET' && pathname === '/api/bootstrap') {
+    assertAuthenticated(ctx);
+    return sendJson(res, 200, buildBootstrapPayload(db, ctx));
+  }
+
+  // All state-changing routes below require authentication + CSRF
+  if (method !== 'GET') {
+    assertAuthenticated(ctx);
+    assertCsrf(req, ctx);
+  }
+
+  if (method === 'PATCH' && pathname === '/api/me/preferences') {
+    const body = await readJsonBody(req);
+    const notifyPopup = body.notifyPopup ? 1 : 0;
+    const notifyDesktop = body.notifyDesktop ? 1 : 0;
+    const remindDays = Math.min(14, Math.max(1, Number.parseInt(body.remindDays, 10) || 3));
+    db.prepare('UPDATE users SET notify_popup = ?, notify_desktop = ?, remind_days = ? WHERE id = ?').run(
+      notifyPopup,
+      notifyDesktop,
+      remindDays,
+      ctx.user.id
+    );
+    const updated = sanitizeUserPublic(db.prepare('SELECT * FROM users WHERE id = ?').get(ctx.user.id));
+    return sendJson(res, 200, { ok: true, user: updated });
+  }
+
+  if (method === 'POST' && pathname === '/api/me/password') {
+    const body = await readJsonBody(req);
+    const currentPassword = String(body.currentPassword ?? '');
+    const newPassword = String(body.newPassword ?? '');
+    const pwdErr = validatePasswordStrength(newPassword);
+    if (pwdErr) throw new HttpError(400, pwdErr);
+
+    const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(ctx.user.id);
+    if (!row || !verifyPassword(currentPassword, row.password_hash)) {
+      throw new HttpError(400, '目前密碼不正確');
+    }
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), ctx.user.id);
+    // Invalidate other sessions for safety
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').run(ctx.user.id, ctx.sessionId);
+    return sendJson(res, 200, { ok: true });
+  }
+
+  if (method === 'POST' && pathname === '/api/notifications/read') {
+    const body = await readJsonBody(req);
+    if (body.all) {
+      db.prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ?').run(ctx.user.id);
+    } else {
+      const nid = strField(body.notificationId, { label: '通知 ID', required: true, max: 64 });
+      db.prepare('UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?').run(nid, ctx.user.id);
+    }
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // Task submission by logged-in user (own record only)
+  const submitMatch = /^\/api\/tasks\/([^/]+)\/submit$/.exec(pathname);
+  if (method === 'POST' && submitMatch) {
+    const taskId = decodeURIComponent(submitMatch[1]);
+    const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
+    if (!task) throw new HttpError(404, '找不到該作業項目');
+    if (task.target_group !== 'all' && task.target_group !== ctx.user.groupName) {
+      throw new HttpError(403, '此作業不屬於你的所屬組別');
+    }
+
+    const body = await readJsonBody(req);
+    const note = strField(body.note, { label: '繳交備註', required: false, max: 500 });
+    const now = nowIsoMinute();
+
+    db.prepare(
+      `INSERT INTO submissions (task_id, user_id, status, note, reject_reason, submitted_at, reviewed_by, reviewed_at)
+       VALUES (?, ?, 'pending', ?, '', ?, NULL, '')
+       ON CONFLICT(task_id, user_id) DO UPDATE SET
+         status = 'pending',
+         note = excluded.note,
+         reject_reason = '',
+         submitted_at = excluded.submitted_at,
+         reviewed_by = NULL,
+         reviewed_at = ''`
+    ).run(taskId, ctx.user.id, note, now);
+
+    // Notify admins & relevant group leaders
+    const reviewers = db
+      .prepare("SELECT id FROM users WHERE active = 1 AND id != ? AND (role = 'admin' OR (role = 'leader' AND group_name = ?))")
+      .all(ctx.user.id, ctx.user.groupName);
+    const insNotif = db.prepare(
+      'INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)'
+    );
+    for (const r of reviewers) {
+      insNotif.run(
+        newId('n'),
+        r.id,
+        'review',
+        `待審核回報：${task.title}`,
+        `${ctx.user.displayName}（${ctx.user.groupName}）已回報完成${note ? `，備註：${note}` : ''}。`,
+        taskId,
+        now
+      );
+    }
+
+    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+  }
+
+  // Manager review of a user's submission
+  const reviewMatch = /^\/api\/tasks\/([^/]+)\/review$/.exec(pathname);
+  if (method === 'POST' && reviewMatch) {
+    assertManager(ctx);
+    const taskId = decodeURIComponent(reviewMatch[1]);
+    const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
+    if (!task) throw new HttpError(404, '找不到該作業項目');
+
+    const body = await readJsonBody(req);
+    const targetUserId = strField(body.userId, { label: '成員 ID', required: true, max: 64 });
+    const action = strField(body.action, { label: '審核動作', required: true, max: 20 });
+    const rejectReason = strField(body.rejectReason, { label: '退回原因', required: false, max: 300 });
+    const targetUser = db.prepare('SELECT * FROM users WHERE id = ?').get(targetUserId);
+    if (!targetUser) throw new HttpError(404, '找不到該成員');
+
+    // Leaders can only review their own group unless admin
+    if (ctx.user.role === 'leader' && targetUser.group_name !== ctx.user.groupName) {
+      throw new HttpError(403, '團隊主管僅可審核所屬組別成員');
+    }
+
+    const now = nowIsoMinute();
+    const insNotif = db.prepare(
+      'INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)'
+    );
+
+    if (action === 'confirm') {
+      db.prepare(
+        `INSERT INTO submissions (task_id, user_id, status, note, reject_reason, submitted_at, reviewed_by, reviewed_at)
+         VALUES (?, ?, 'confirmed', '', '', ?, ?, ?)
+         ON CONFLICT(task_id, user_id) DO UPDATE SET
+           status = 'confirmed',
+           reject_reason = '',
+           reviewed_by = excluded.reviewed_by,
+           reviewed_at = excluded.reviewed_at`
+      ).run(taskId, targetUserId, now, ctx.user.id, now);
+      if (targetUserId !== ctx.user.id) {
+        insNotif.run(newId('n'), targetUserId, 'confirmed', `作業已核准：${task.title}`, `${ctx.user.displayName} 已確認你的作業繳交。`, taskId, now);
+      }
+    } else if (action === 'reject') {
+      db.prepare(
+        `INSERT INTO submissions (task_id, user_id, status, note, reject_reason, submitted_at, reviewed_by, reviewed_at)
+         VALUES (?, ?, 'rejected', '', ?, ?, ?, ?)
+         ON CONFLICT(task_id, user_id) DO UPDATE SET
+           status = 'rejected',
+           reject_reason = excluded.reject_reason,
+           reviewed_by = excluded.reviewed_by,
+           reviewed_at = excluded.reviewed_at`
+      ).run(taskId, targetUserId, rejectReason || '請重新確認並補交', now, ctx.user.id, now);
+      insNotif.run(
+        newId('n'),
+        targetUserId,
+        'rejected',
+        `作業退回重交：${task.title}`,
+        `${ctx.user.displayName} 已退回此項作業${rejectReason ? `，原因：${rejectReason}` : ''}，請補交後重新回報。`,
+        taskId,
+        now
+      );
+    } else if (action === 'reset') {
+      db.prepare('DELETE FROM submissions WHERE task_id = ? AND user_id = ?').run(taskId, targetUserId);
+    } else {
+      throw new HttpError(400, '不支援的審核動作');
+    }
+
+    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+  }
+
+  // Send chase notifications to all unconfirmed applicable members
+  const chaseMatch = /^\/api\/tasks\/([^/]+)\/chase$/.exec(pathname);
+  if (method === 'POST' && chaseMatch) {
+    assertManager(ctx);
+    const taskId = decodeURIComponent(chaseMatch[1]);
+    const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
+    if (!task) throw new HttpError(404, '找不到該作業項目');
+
+    const body = await readJsonBody(req);
+    const customNote = strField(body.message, { label: '催繳說明', required: false, max: 300 });
+
+    const candidates = db
+      .prepare(
+        `SELECT u.id FROM users u
+         WHERE u.active = 1
+           AND (? = 'all' OR u.group_name = ?)
+           AND (? = 'admin' OR u.group_name = ?)
+           AND NOT EXISTS (
+             SELECT 1 FROM submissions s
+             WHERE s.task_id = ? AND s.user_id = u.id AND s.status = 'confirmed'
+           )`
+      )
+      .all(task.target_group, task.target_group, ctx.user.role, ctx.user.groupName, taskId);
+
+    const now = nowIsoMinute();
+    const insNotif = db.prepare(
+      'INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)'
+    );
+    for (const c of candidates) {
+      insNotif.run(
+        newId('n'),
+        c.id,
+        'chase',
+        `催繳提醒：${task.title}`,
+        customNote || `${ctx.user.displayName} 提醒你盡速完成「${task.title}」（截止：${task.due_date || '請見公告'}）並於系統回報。`,
+        taskId,
+        now
+      );
+    }
+
+    return sendJson(res, 200, { ok: true, notifiedCount: candidates.length, bootstrap: buildBootstrapPayload(db, ctx) });
+  }
+
+  // Tasks CRUD (manager+)
+  if (method === 'POST' && pathname === '/api/tasks') {
+    assertManager(ctx);
+    const body = await readJsonBody(req);
+    const title = strField(body.title, { label: '作業名稱', required: true, max: 120 });
+    const desc = strField(body.desc, { label: '作業說明', required: false, max: 500 });
+    const taskType = body.taskType === 'once' ? 'once' : 'routine';
+    const cycle = strField(body.cycle, { label: '週期', required: false, max: 30 }) || (taskType === 'once' ? '單次' : '每月');
+    const trackerLevel = ['dept', 'team', 'both'].includes(body.trackerLevel) ? body.trackerLevel : 'dept';
+    const targetGroup =
+      ctx.user.role === 'leader'
+        ? ctx.user.groupName
+        : strField(body.targetGroup, { label: '適用組別', required: false, max: 40 }) || 'all';
+    const dueDate = strField(body.dueDate, { label: '截止時間', required: false, max: 30 });
+    const trackMissing = body.trackMissing === false ? 0 : 1;
+
+    const id = newId('t');
+    const now = nowIsoMinute();
+    db.prepare(
+      `INSERT INTO tasks (id, title, description, task_type, cycle, tracker_level, target_group, due_date, track_missing, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, title, desc, taskType, cycle, trackerLevel, targetGroup, dueDate, trackMissing, ctx.user.id, now);
+
+    // Notify applicable members of new task
+    const members = db
+      .prepare("SELECT id FROM users WHERE active = 1 AND (? = 'all' OR group_name = ?)")
+      .all(targetGroup, targetGroup);
+    const insNotif = db.prepare(
+      'INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)'
+    );
+    for (const m of members) {
+      if (m.id === ctx.user.id) continue;
+      insNotif.run(
+        newId('n'),
+        m.id,
+        'new_task',
+        `新作業指派：${title}`,
+        `截止時間：${dueDate || '未定'}。${desc || '請至「我的作業追蹤」檢視並回報。'}`,
+        id,
+        now
+      );
+    }
+
+    return sendJson(res, 201, { ok: true, id, bootstrap: buildBootstrapPayload(db, ctx) });
+  }
+
+  const taskIdMatch = /^\/api\/tasks\/([^/]+)$/.exec(pathname);
+  if (method === 'PATCH' && taskIdMatch) {
+    assertManager(ctx);
+    const taskId = decodeURIComponent(taskIdMatch[1]);
+    const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
+    if (!existing) throw new HttpError(404, '找不到該作業項目');
+
+    const body = await readJsonBody(req);
+    const title = strField(body.title ?? existing.title, { label: '作業名稱', required: true, max: 120 });
+    const desc = strField(body.desc ?? existing.description, { label: '作業說明', required: false, max: 500 });
+    const taskType = body.taskType === 'once' ? 'once' : body.taskType === 'routine' ? 'routine' : existing.task_type;
+    const cycle = strField(body.cycle ?? existing.cycle, { label: '週期', required: false, max: 30 }) || existing.cycle;
+    const trackerLevel = ['dept', 'team', 'both'].includes(body.trackerLevel) ? body.trackerLevel : existing.tracker_level;
+    const targetGroup =
+      ctx.user.role === 'leader'
+        ? ctx.user.groupName
+        : strField(body.targetGroup ?? existing.target_group, { label: '適用組別', required: false, max: 40 }) || 'all';
+    const dueDate = strField(body.dueDate ?? existing.due_date, { label: '截止時間', required: false, max: 30 });
+    const trackMissing = body.trackMissing !== undefined ? (body.trackMissing ? 1 : 0) : existing.track_missing;
+
+    db.prepare(
+      `UPDATE tasks SET title = ?, description = ?, task_type = ?, cycle = ?, tracker_level = ?, target_group = ?, due_date = ?, track_missing = ? WHERE id = ?`
+    ).run(title, desc, taskType, cycle, trackerLevel, targetGroup, dueDate, trackMissing, taskId);
+
+    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+  }
+
+  if (method === 'DELETE' && taskIdMatch) {
+    assertManager(ctx);
+    const taskId = decodeURIComponent(taskIdMatch[1]);
+    db.prepare('DELETE FROM tasks WHERE id = ?').run(taskId);
+    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+  }
+
+  // Announcements CRUD
+  if (method === 'POST' && pathname === '/api/announcements') {
+    assertManager(ctx);
+    const body = await readJsonBody(req);
+    const title = strField(body.title, { label: '公告標題', required: true, max: 140 });
+    const content = strField(body.content, { label: '公告內容', required: false, max: 2000 });
+    const category = ['重要', '行政', '例行'].includes(body.category) ? body.category : '重要';
+    const pinned = body.pinned ? 1 : 0;
+    const date = strField(body.date, { label: '日期', required: false, max: 20 }) || todayDateStr();
+    const author = strField(body.author, { label: '發布者', required: false, max: 60 }) || ctx.user.displayName;
+
+    db.prepare(
+      'INSERT INTO announcements (id, title, content, category, pinned, author, date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(newId('a'), title, content, category, pinned, author, date, nowIsoMinute());
+    return sendJson(res, 201, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+  }
+
+  const noticeDelMatch = /^\/api\/announcements\/([^/]+)$/.exec(pathname);
+  if (method === 'DELETE' && noticeDelMatch) {
+    assertManager(ctx);
+    db.prepare('DELETE FROM announcements WHERE id = ?').run(decodeURIComponent(noticeDelMatch[1]));
+    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+  }
+
+  // Links CRUD
+  if (method === 'POST' && pathname === '/api/links') {
+    assertManager(ctx);
+    const body = await readJsonBody(req);
+    const title = strField(body.title, { label: '連結名稱', required: true, max: 100 });
+    const subtitle = strField(body.subtitle, { label: '說明文字', required: false, max: 140 });
+    const type = ['folder', 'ppt', 'xls', 'doc', 'pdf', 'web'].includes(body.type) ? body.type : 'web';
+    const validUrl = sanitizeUrl(body.url || '#');
+    if (validUrl === null) {
+      throw new HttpError(400, '網址格式不安全或不受支援（僅允許 https://、http://、mailto:、file://、相對路徑或 #）');
+    }
+
+    db.prepare('INSERT INTO links (id, title, subtitle, type, url, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+      newId('l'),
+      title,
+      subtitle,
+      type,
+      validUrl,
+      nowIsoMinute()
+    );
+    return sendJson(res, 201, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+  }
+
+  const linkDelMatch = /^\/api\/links\/([^/]+)$/.exec(pathname);
+  if (method === 'DELETE' && linkDelMatch) {
+    assertManager(ctx);
+    db.prepare('DELETE FROM links WHERE id = ?').run(decodeURIComponent(linkDelMatch[1]));
+    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+  }
+
+  // Admin: User management
+  if (method === 'POST' && pathname === '/api/users') {
+    assertAdmin(ctx);
+    const body = await readJsonBody(req);
+    const username = strField(body.username, { label: '登入帳號', required: true, max: 40 }).toLowerCase();
+    if (!/^[a-z0-9._-]{2,40}$/.test(username)) {
+      throw new HttpError(400, '帳號僅允許 2–40 碼英數字及 . _ -');
+    }
+    const displayName = strField(body.displayName, { label: '姓名', required: true, max: 60 });
+    const groupName = strField(body.groupName, { label: '組別', required: false, max: 40 }) || '未分組';
+    const email = strField(body.email, { label: 'Email', required: false, max: 120 });
+    const role = ['admin', 'leader', 'member'].includes(body.role) ? body.role : 'member';
+    const password = String(body.password ?? '');
+    const pwdErr = validatePasswordStrength(password);
+    if (pwdErr) throw new HttpError(400, pwdErr);
+
+    const dup = db.prepare('SELECT id FROM users WHERE username = ?').get(username);
+    if (dup) throw new HttpError(409, '此登入帳號已存在');
+
+    db.prepare(
+      `INSERT INTO users (id, username, display_name, group_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 0, 3, ?)`
+    ).run(newId('u'), username, displayName, groupName, email, role, hashPassword(password), nowIsoMinute());
+
+    return sendJson(res, 201, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+  }
+
+  const userPatchMatch = /^\/api\/users\/([^/]+)$/.exec(pathname);
+  if (method === 'PATCH' && userPatchMatch) {
+    assertAdmin(ctx);
+    const uid = decodeURIComponent(userPatchMatch[1]);
+    const target = db.prepare('SELECT * FROM users WHERE id = ?').get(uid);
+    if (!target) throw new HttpError(404, '找不到該帳號');
+
+    const body = await readJsonBody(req);
+    const nextRole = ['admin', 'leader', 'member'].includes(body.role) ? body.role : target.role;
+    const nextActive = body.active !== undefined ? (body.active ? 1 : 0) : target.active;
+
+    // Prevent removing the last active admin
+    if (target.role === 'admin' && (nextRole !== 'admin' || nextActive === 0)) {
+      const otherAdmins = db
+        .prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin' AND active = 1 AND id != ?")
+        .get(uid).cnt;
+      if (otherAdmins < 1) {
+        throw new HttpError(400, '系統至少須保留 1 位啟用中的管理員');
+      }
+    }
+
+    const displayName = strField(body.displayName ?? target.display_name, { label: '姓名', required: true, max: 60 });
+    const groupName = strField(body.groupName ?? target.group_name, { label: '組別', required: false, max: 40 }) || '未分組';
+
+    db.prepare('UPDATE users SET display_name = ?, group_name = ?, role = ?, active = ? WHERE id = ?').run(
+      displayName,
+      groupName,
+      nextRole,
+      nextActive,
+      uid
+    );
+
+    if (body.resetPassword) {
+      const pwdErr = validatePasswordStrength(body.resetPassword);
+      if (pwdErr) throw new HttpError(400, pwdErr);
+      db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(body.resetPassword), uid);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(uid);
+    }
+
+    if (nextActive === 0) {
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(uid);
+    }
+
+    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+  }
+
+  // Admin: Portal settings
+  if (method === 'PATCH' && pathname === '/api/settings') {
+    assertAdmin(ctx);
+    const body = await readJsonBody(req);
+    const upsert = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
+    if (body.deptName !== undefined) upsert.run('deptName', strField(body.deptName, { label: '部門名稱', required: true, max: 60 }));
+    if (body.subtitle !== undefined) upsert.run('subtitle', strField(body.subtitle, { label: '副標題', required: false, max: 120 }));
+    if (body.updatedBy !== undefined) upsert.run('updatedBy', strField(body.updatedBy, { label: '維護窗口', required: false, max: 60 }));
+    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+  }
+
+  throw new HttpError(404, '找不到對應的 API 端點');
+}

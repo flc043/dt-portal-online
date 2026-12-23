@@ -1,0 +1,211 @@
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createAppServer } from '../server/index.mjs';
+
+let server;
+let baseUrl;
+
+async function req(pathname, { method = 'GET', body, cookie, csrf } = {}) {
+  const headers = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (cookie) headers.Cookie = cookie;
+  if (csrf) headers['X-CSRF-Token'] = csrf;
+  const res = await fetch(`${baseUrl}${pathname}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    // non-json response
+  }
+  return { res, text, json };
+}
+
+async function loginAs(username, password) {
+  const { res, json } = await req('/api/auth/login', {
+    method: 'POST',
+    body: { username, password },
+  });
+  assert.equal(res.status, 200, `Expected 200 login for ${username}, got ${res.status}`);
+  const setCookie = res.headers.get('set-cookie') || '';
+  assert(setCookie.includes('HttpOnly'), 'Session cookie missing HttpOnly');
+  assert(setCookie.includes('SameSite=Lax'), 'Session cookie missing SameSite=Lax');
+  const cookiePair = setCookie.split(';')[0];
+  return { cookie: cookiePair, csrf: json.csrfToken, data: json };
+}
+
+describe('dt-portal-online server & security suite', () => {
+  before(async () => {
+    const app = createAppServer({ dbPath: ':memory:', adminInitPassword: 'Admin@2026' });
+    server = app.server;
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address();
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  it('enforces strict CSP and security headers without unsafe-inline', async () => {
+    const { res, text } = await req('/');
+    assert.equal(res.status, 200);
+    const csp = res.headers.get('content-security-policy') || '';
+    assert(csp.includes("script-src 'self'"), 'Missing script-src self');
+    assert(csp.includes("style-src 'self'"), 'Missing style-src self');
+    assert(!csp.includes('unsafe-inline'), 'CSP must not allow unsafe-inline');
+    assert.equal(res.headers.get('x-frame-options'), 'DENY');
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert(!/\sstyle\s*=/i.test(text), 'index.html contains inline style attribute');
+    assert(!/\son[a-z]+\s*=/i.test(text), 'index.html contains inline event handler');
+  });
+
+  it('blocks static file path traversal', async () => {
+    const { res } = await req('/%2e%2e/package.json');
+    assert(res.status === 403 || res.status === 404, `Unexpected status ${res.status}`);
+  });
+
+  it('rejects unauthenticated access to protected APIs', async () => {
+    const { res } = await req('/api/bootstrap');
+    assert.equal(res.status, 401);
+  });
+
+  it('authenticates users, protects CSRF, and never leaks password hashes', async () => {
+    const lee = await loginAs('lee', 'Member@2026');
+    assert.equal(lee.data.user.username, 'lee');
+    assert.equal(lee.data.user.role, 'member');
+    assert(!JSON.stringify(lee.data).includes('scrypt$'), 'Password hash leaked in API payload!');
+
+    // Missing CSRF token on state-changing call must return 403
+    const noCsrf = await req('/api/tasks/t02/submit', {
+      method: 'POST',
+      cookie: lee.cookie,
+      body: { note: 'no csrf' },
+    });
+    assert.equal(noCsrf.res.status, 403);
+  });
+
+  it('enforces RBAC between member, leader, and admin', async () => {
+    const lee = await loginAs('lee', 'Member@2026');
+    const wang = await loginAs('wang', 'Member@2026');
+    const admin = await loginAs('makoto', 'Admin@2026');
+
+    // Member cannot create tasks or users
+    const mCreateTask = await req('/api/tasks', {
+      method: 'POST',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { title: 'Unauthorized Task' },
+    });
+    assert.equal(mCreateTask.res.status, 403);
+
+    // Leader cannot create users
+    const lCreateUser = await req('/api/users', {
+      method: 'POST',
+      cookie: wang.cookie,
+      csrf: wang.csrf,
+      body: { username: 'new1', displayName: 'New', password: 'Password@123' },
+    });
+    assert.equal(lCreateUser.res.status, 403);
+
+    // Leader (第一組) cannot review member in 第二組 (lee)
+    const lCrossReview = await req('/api/tasks/t02/review', {
+      method: 'POST',
+      cookie: wang.cookie,
+      csrf: wang.csrf,
+      body: { userId: 'u_lee', action: 'confirm' },
+    });
+    assert.equal(lCrossReview.res.status, 403);
+
+    // Admin cannot deactivate the last active admin
+    const selfDisable = await req('/api/users/u_admin', {
+      method: 'PATCH',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { active: false },
+    });
+    assert.equal(selfDisable.res.status, 400);
+  });
+
+  it('handles personalized submission, rejection notification, and chase workflow end-to-end', async () => {
+    const lee = await loginAs('lee', 'Member@2026');
+    const admin = await loginAs('makoto', 'Admin@2026');
+
+    // Lee submits t02
+    const sub = await req('/api/tasks/t02/submit', {
+      method: 'POST',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { note: '完成編號 #9999' },
+    });
+    assert.equal(sub.res.status, 200);
+
+    // Admin sees pending review notification
+    const adminBoot = await req('/api/bootstrap', { cookie: admin.cookie });
+    assert(adminBoot.json.notifications.some((n) => n.type === 'review' && n.body.includes('李俊傑')));
+
+    // Admin rejects lee's submission with reason
+    const rej = await req('/api/tasks/t02/review', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { userId: 'u_lee', action: 'reject', rejectReason: '請補附分數畫面' },
+    });
+    assert.equal(rej.res.status, 200);
+
+    // Lee receives rejected notification
+    const leeBoot = await req('/api/bootstrap', { cookie: lee.cookie });
+    assert(leeBoot.json.notifications.some((n) => n.type === 'rejected' && n.body.includes('請補附分數畫面')));
+
+    // Admin sends chase notifications
+    const chase = await req('/api/tasks/t01/chase', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: {},
+    });
+    assert.equal(chase.res.status, 200);
+    assert(chase.json.notifiedCount >= 1);
+  });
+
+  it('rejects malicious link schemes', async () => {
+    const admin = await loginAs('makoto', 'Admin@2026');
+    const bad = await req('/api/links', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { title: 'XSS', url: 'javascript:alert(1)' },
+    });
+    assert.equal(bad.res.status, 400);
+  });
+
+  it('enforces login rate limiting after repeated failures', async () => {
+    for (let i = 0; i < 10; i++) {
+      const r = await req('/api/auth/login', {
+        method: 'POST',
+        body: { username: 'bruteforce_target', password: 'wrong' },
+      });
+      assert.equal(r.res.status, 401);
+    }
+    const blocked = await req('/api/auth/login', {
+      method: 'POST',
+      body: { username: 'bruteforce_target', password: 'wrong' },
+    });
+    assert.equal(blocked.res.status, 429);
+  });
+
+  it('has clean JS syntax across all public modules', () => {
+    const root = path.resolve(import.meta.dirname, '..');
+    for (const rel of ['public/api.js', 'public/app.js']) {
+      const src = fs.readFileSync(path.join(root, rel), 'utf8');
+      assert(!/\bvar\s+/.test(src), `${rel} uses legacy var`);
+      assert(!/style\s*=\s*["']/.test(src), `${rel} emits inline style=`);
+    }
+  });
+});

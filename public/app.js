@@ -1,0 +1,978 @@
+/**
+ * DT首頁 內網線上版前端應用邏輯 (public/app.js)
+ * 個人化作業追蹤、自動跳出提醒視窗、Web Notification API 與 RBAC 審核管理。
+ */
+import { PortalApiClient, sanitizeUrl, todayDate } from './api.js';
+
+const api = new PortalApiClient();
+
+const state = {
+  bootstrap: null,
+  activeTab: 'my',
+  myStatusFilter: 'all',
+  myTypeFilter: 'all',
+  teamLevel: 'all',
+  teamGroup: 'all',
+  teamSearch: '',
+  noticeSearch: '',
+  expandedTaskIds: new Set(),
+  submittingTaskId: null,
+  pollTimer: null,
+  notifiedDesktopKeys: new Set(),
+};
+
+const esc = (s) =>
+  String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const parseDue = (dueStr) => {
+  if (!dueStr) return null;
+  const cleaned = String(dueStr).trim().replace(/\//g, '-').replace(/\s+/, 'T');
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:T(\d{1,2}):(\d{1,2}))?/.exec(cleaned);
+  if (!m) return null;
+  const dt = new Date(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 23, m[5] ? +m[5] : 59, 0);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+};
+
+const fromDatetimeLocal = (val) => {
+  const dt = parseDue(val);
+  if (!dt) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())} ${p(dt.getHours())}:${p(dt.getMinutes())}`;
+};
+
+const getUrgency = (dueDate, isCompleted) => {
+  if (isCompleted) return { key: 'done', label: '已完成確認', cls: 'green', rank: 99, diffHours: 9999 };
+  const dt = parseDue(dueDate);
+  if (!dt) return { key: 'normal', label: '進行中', cls: 'teal', rank: 4, diffHours: 999 };
+  const diffHours = (dt.getTime() - Date.now()) / 36e5;
+  if (diffHours < 0) {
+    const overDays = Math.floor(Math.abs(diffHours) / 24);
+    const overHrs = Math.max(1, Math.ceil(Math.abs(diffHours)));
+    return { key: 'overdue', label: overDays >= 1 ? `已逾期 ${overDays} 天` : `已逾期 ${overHrs} 小時`, cls: 'red', rank: 1, diffHours };
+  }
+  if (diffHours <= 24) return { key: 'soon24', label: `剩餘 ${Math.max(1, Math.ceil(diffHours))} 小時（急件）`, cls: 'amber', rank: 2, diffHours };
+  if (diffHours <= 72) return { key: 'soon72', label: `剩餘 ${Math.ceil(diffHours / 24)} 天內到期`, cls: 'teal', rank: 3, diffHours };
+  return { key: 'normal', label: `剩餘 ${Math.ceil(diffHours / 24)} 天`, cls: 'teal', rank: 4, diffHours };
+};
+
+const showToast = (msg) => {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 2800);
+};
+
+const roleLabel = (role) => (role === 'admin' ? '管理員' : role === 'leader' ? '團隊主管' : '一般同仁');
+const levelBadge = (lv) =>
+  lv === 'dept' ? '<span class="tag tag-dept">部門主管</span>' : lv === 'team' ? '<span class="tag tag-team">團隊主管</span>' : '<span class="tag tag-both">部門＋團隊</span>';
+const typeBadge = (t) =>
+  t.taskType === 'once' ? '<span class="tag tag-once">單次作業</span>' : `<span class="tag tag-routine">例行・${esc(t.cycle || '例行')}</span>`;
+
+const wireBackdrop = (dlg) => {
+  dlg.addEventListener('click', (e) => {
+    if (e.target === dlg) dlg.close();
+  });
+};
+
+const autoReminderDialog = document.getElementById('autoReminderDialog');
+const submitTaskDialog = document.getElementById('submitTaskDialog');
+const notifDialog = document.getElementById('notifDialog');
+const settingsDialog = document.getElementById('settingsDialog');
+for (const d of [autoReminderDialog, submitTaskDialog, notifDialog, settingsDialog]) wireBackdrop(d);
+
+/* ===== PERSONAL REMINDER ENGINE (Auto Pop-up + Web Notification API) ===== */
+function getMyTasksDetailed() {
+  const { user, tasks } = state.bootstrap;
+  const out = [];
+  for (const t of tasks) {
+    if (!t.applicableUserIds.includes(user.id)) continue;
+    const mySub = t.submissions.find((s) => s.userId === user.id) || null;
+    const myStatus = mySub ? mySub.status : 'missing'; // missing | pending | rejected | confirmed
+    const urg = getUrgency(t.dueDate, myStatus === 'confirmed');
+    out.push({ task: t, mySub, myStatus, urg });
+  }
+  out.sort((a, b) => {
+    const aRej = a.myStatus === 'rejected' ? 0 : 1;
+    const bRej = b.myStatus === 'rejected' ? 0 : 1;
+    if (aRej !== bRej) return aRej - bRej;
+    if (a.urg.rank !== b.urg.rank) return a.urg.rank - b.urg.rank;
+    return String(a.task.dueDate || '9999').localeCompare(String(b.task.dueDate || '9999'));
+  });
+  return out;
+}
+
+function getUrgentPersonalReminders() {
+  const remindHours = (state.bootstrap?.user?.remindDays || 3) * 24;
+  return getMyTasksDetailed().filter((item) => {
+    if (item.myStatus === 'confirmed' || item.myStatus === 'pending') return false;
+    if (item.myStatus === 'rejected') return true;
+    return item.urg.diffHours <= remindHours;
+  });
+}
+
+function shouldSuppressAutoPopup(userId) {
+  try {
+    const mutedDay = localStorage.getItem(`dt_mute_day_${userId}`);
+    if (mutedDay === todayDate()) return true;
+    const snoozeUntil = Number(localStorage.getItem(`dt_snooze_until_${userId}`) || 0);
+    if (snoozeUntil > Date.now()) return true;
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+function maybeFireDesktopNotifications(urgentItems) {
+  const user = state.bootstrap?.user;
+  if (!user?.notifyDesktop) return;
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+
+  for (const item of urgentItems) {
+    const key = `${user.id}:${item.task.id}:${item.myStatus}`;
+    if (state.notifiedDesktopKeys.has(key)) continue;
+    state.notifiedDesktopKeys.add(key);
+    const title = item.myStatus === 'rejected' ? `作業退回重交：${item.task.title}` : `作業繳交提醒：${item.task.title}`;
+    const body = item.myStatus === 'rejected'
+      ? `退回原因：${item.mySub?.rejectReason || '請重新確認並補交'}`
+      : `截止時間：${item.task.dueDate || '請見說明'}（${item.urg.label}）`;
+    try {
+      new Notification(title, { body, tag: key });
+    } catch {
+      // ignore restricted notification environments
+    }
+  }
+}
+
+function openAutoReminderModal({ force = false } = {}) {
+  if (!state.bootstrap) return;
+  const user = state.bootstrap.user;
+  const urgentItems = getUrgentPersonalReminders();
+
+  if (!urgentItems.length) {
+    if (force) showToast('目前沒有已逾期、被退回或即將到期的個人待辦作業！');
+    return;
+  }
+
+  maybeFireDesktopNotifications(urgentItems);
+
+  if (!force) {
+    if (!user.notifyPopup || shouldSuppressAutoPopup(user.id)) return;
+  }
+
+  const overdueCount = urgentItems.filter((x) => x.urg.key === 'overdue').length;
+  const rejectedCount = urgentItems.filter((x) => x.myStatus === 'rejected').length;
+
+  document.getElementById('autoReminderSummary').innerHTML =
+    `哈囉 <strong>${esc(user.displayName)}</strong>，目前有 <strong>${urgentItems.length} 項</strong>需要你盡速處理的作業` +
+    (overdueCount || rejectedCount ? `（含已逾期 ${overdueCount} 項、退回重交 ${rejectedCount} 項）` : '') +
+    `：`;
+
+  document.getElementById('autoReminderList').innerHTML = urgentItems
+    .map((item) => {
+      const isRej = item.myStatus === 'rejected';
+      const isOver = item.urg.key === 'overdue';
+      const rowCls = isRej ? 'is-rejected' : isOver ? 'is-overdue' : '';
+      return (
+        `<div class="auto-remind-row ${rowCls}">` +
+          `<div>` +
+            `<div class="flex-row-sm">` +
+              `${typeBadge(item.task)}` +
+              (isRej ? '<span class="tag tag-red">退回重交</span>' : `<span class="tag ${isOver ? 'tag-red' : 'tag-amber'}">${esc(item.urg.label)}</span>`) +
+              `<strong>${esc(item.task.title)}</strong>` +
+            `</div>` +
+            `<div class="text-xs muted mt-4">截止：${esc(item.task.dueDate || '未定')}${isRej && item.mySub?.rejectReason ? ` ｜ 原因：${esc(item.mySub.rejectReason)}` : ''}</div>` +
+          `</div>` +
+          `<button class="btn btn-xs btn-primary" data-quick-submit="${esc(item.task.id)}" type="button">立即回報</button>` +
+        `</div>`
+      );
+    })
+    .join('');
+
+  if (!autoReminderDialog.open) autoReminderDialog.showModal();
+}
+
+/* ===== RENDERING ===== */
+function switchTab(tab) {
+  state.activeTab = tab;
+  document.querySelectorAll('.nav-tab').forEach((b) => {
+    const active = b.dataset.tab === tab;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  document.querySelectorAll('.tab-panel').forEach((p) => {
+    p.classList.toggle('active', p.id === `panel-${tab}`);
+  });
+}
+
+function renderApp() {
+  const b = state.bootstrap;
+  if (!b) return;
+  const { user, settings, members, tasks, notifications, announcements, links } = b;
+  const isManager = user.role === 'admin' || user.role === 'leader';
+
+  document.title = `${settings.deptName} — 個人化作業追蹤與通知`;
+  document.getElementById('deptName').textContent = settings.deptName;
+  document.getElementById('deptSubtitle').textContent = settings.subtitle;
+  document.getElementById('footerInfo').textContent = `${settings.deptName} · v${settings.version} · ${b.mode === 'server' ? '公司內網伺服器模式' : 'GitHub Pages 線上體驗模式'}`;
+
+  document.getElementById('userPill').innerHTML =
+    `<strong>${esc(user.displayName)}</strong>` +
+    `<span class="text-xs muted">${esc(user.groupName)}</span>` +
+    `<span class="tag ${user.role === 'admin' ? 'tag-dept' : user.role === 'leader' ? 'tag-team' : 'tag-slate'}">${roleLabel(user.role)}</span>`;
+
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
+  const unreadEl = document.getElementById('notifUnreadBadge');
+  unreadEl.textContent = String(unreadCount);
+  unreadEl.classList.toggle('hidden', unreadCount === 0);
+
+  document.getElementById('tab-manage').classList.toggle('hidden', !isManager);
+  document.getElementById('adminUsersSection').classList.toggle('hidden', user.role !== 'admin');
+
+  // Populate group selects
+  const groups = [...new Set(members.map((m) => m.groupName || '未分組'))];
+  const tgSel = document.getElementById('teamGroupFilter');
+  const prevTg = tgSel.value || 'all';
+  tgSel.innerHTML = '<option value="all">全部組別</option>' + groups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('');
+  tgSel.value = groups.includes(prevTg) ? prevTg : 'all';
+
+  const mtgSel = document.getElementById('mTaskTargetGroup');
+  if (user.role === 'leader') {
+    mtgSel.innerHTML = `<option value="${esc(user.groupName)}">${esc(user.groupName)}（所屬組別）</option>`;
+  } else {
+    mtgSel.innerHTML = '<option value="all">全體成員</option>' + groups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('');
+  }
+
+  renderMyTab(unreadCount);
+  renderTeamTab(isManager);
+  renderNoticesTab(announcements);
+  renderLinksTab(links);
+  if (isManager) renderManageTab();
+
+  document.getElementById('badgeNotices').textContent = String(announcements.length);
+  document.getElementById('badgeLinks').textContent = String(links.length);
+}
+
+function renderMyTab(unreadCount) {
+  const { user } = state.bootstrap;
+  const myItems = getMyTasksDetailed();
+
+  let missingCnt = 0;
+  let overdueCnt = 0;
+  let soon24Cnt = 0;
+  let pendingCnt = 0;
+  let confirmedCnt = 0;
+
+  for (const it of myItems) {
+    if (it.myStatus === 'confirmed') confirmedCnt++;
+    else if (it.myStatus === 'pending') pendingCnt++;
+    else {
+      missingCnt++;
+      if (it.urg.key === 'overdue') overdueCnt++;
+      else if (it.urg.key === 'soon24') soon24Cnt++;
+    }
+  }
+
+  const pct = myItems.length ? Math.round((confirmedCnt / myItems.length) * 100) : 100;
+  document.getElementById('myGroupTag').textContent = user.groupName;
+  document.getElementById('myStatMissing').textContent = String(missingCnt);
+  document.getElementById('myStatUrgentNote').textContent = `逾期 ${overdueCnt} · 24h急件 ${soon24Cnt}`;
+  document.getElementById('myStatPending').textContent = String(pendingCnt);
+  document.getElementById('myStatConfirmed').textContent = `${confirmedCnt}/${myItems.length}`;
+  document.getElementById('myCompletionBar').value = pct;
+  document.getElementById('myCompletionPct').textContent = `${pct}%`;
+  document.getElementById('myStatUnread').textContent = String(unreadCount);
+
+  const badgeMy = document.getElementById('badgeMyTodo');
+  badgeMy.textContent = String(missingCnt);
+  badgeMy.classList.toggle('alert', overdueCnt > 0);
+
+  const filtered = myItems.filter((it) => {
+    if (state.myStatusFilter === 'todo' && !(it.myStatus === 'missing' || it.myStatus === 'rejected')) return false;
+    if (state.myStatusFilter === 'pending' && it.myStatus !== 'pending') return false;
+    if (state.myStatusFilter === 'confirmed' && it.myStatus !== 'confirmed') return false;
+    if (state.myTypeFilter !== 'all' && it.task.taskType !== state.myTypeFilter) return false;
+    return true;
+  });
+
+  const listEl = document.getElementById('myTaskList');
+  if (!filtered.length) {
+    listEl.innerHTML = '<div class="empty-state">目前篩選條件下沒有個人作業項目。</div>';
+    return;
+  }
+
+  listEl.innerHTML = filtered
+    .map(({ task: t, mySub, myStatus, urg }) => {
+      const cardCls =
+        myStatus === 'confirmed'
+          ? 'status-confirmed'
+          : myStatus === 'rejected'
+            ? 'status-rejected'
+            : urg.key === 'overdue'
+              ? 'urgent-overdue'
+              : urg.key === 'soon24'
+                ? 'urgent-soon'
+                : '';
+
+      const statusBadge =
+        myStatus === 'confirmed'
+          ? '<span class="tag tag-green">已確認完成</span>'
+          : myStatus === 'pending'
+            ? '<span class="tag tag-amber">待主管審核</span>'
+            : myStatus === 'rejected'
+              ? '<span class="tag tag-red">退回重交</span>'
+              : '<span class="tag tag-red">尚未繳交</span>';
+
+      const actionBtn =
+        myStatus === 'confirmed'
+          ? '<span class="text-sm text-green fw-bold">✓ 已完成</span>'
+          : myStatus === 'pending'
+            ? `<button class="btn btn-sm" data-open-submit="${esc(t.id)}" type="button">更新備註</button>`
+            : `<button class="btn btn-sm btn-primary" data-open-submit="${esc(t.id)}" type="button">${myStatus === 'rejected' ? '重新回報繳交' : '回報我已繳交'}</button>`;
+
+      return (
+        `<div class="my-task-card ${cardCls}">` +
+          `<div class="flex-1">` +
+            `<div class="flex-row-sm mb-4">` +
+              `${typeBadge(t)}${levelBadge(t.trackerLevel)}${statusBadge}` +
+              (t.targetGroup !== 'all' ? `<span class="tag tag-slate">${esc(t.targetGroup)}專屬</span>` : '') +
+            `</div>` +
+            `<div class="fw-bold">${esc(t.title)}</div>` +
+            `<div class="text-sm muted mt-4">${esc(t.desc || '無額外說明')}</div>` +
+            `<div class="text-sm mt-4">` +
+              `截止：<span class="mono fw-bold">${esc(t.dueDate || '未定')}</span> · ` +
+              `<span class="fw-bold ${urg.cls === 'red' ? 'text-red' : urg.cls === 'amber' ? 'text-amber' : urg.cls === 'green' ? 'text-green' : ''}">${esc(urg.label)}</span>` +
+              (mySub?.note ? ` ｜ 我的備註：${esc(mySub.note)}` : '') +
+            `</div>` +
+            (myStatus === 'rejected' && mySub?.rejectReason
+              ? `<div class="reject-callout">退回原因：${esc(mySub.rejectReason)}</div>`
+              : '') +
+          `</div>` +
+          `<div class="flex-row-sm">${actionBtn}</div>` +
+        `</div>`
+      );
+    })
+    .join('');
+}
+
+function renderTeamTab(isManager) {
+  const { members, tasks } = state.bootstrap;
+  const memberMap = new Map(members.map((m) => [m.id, m]));
+  const q = state.teamSearch.trim().toLowerCase();
+
+  let openTeamTasks = 0;
+  const rows = [];
+
+  for (const t of tasks) {
+    if (state.teamLevel === 'dept' && t.trackerLevel === 'team') continue;
+    if (state.teamLevel === 'team' && t.trackerLevel === 'dept') continue;
+
+    const scopeMembers = t.applicableUserIds
+      .map((id) => memberMap.get(id))
+      .filter((m) => m && (state.teamGroup === 'all' || m.groupName === state.teamGroup));
+
+    const subMap = new Map(t.submissions.map((s) => [s.userId, s]));
+    const confirmed = [];
+    const pending = [];
+    const missing = [];
+    for (const m of scopeMembers) {
+      const s = subMap.get(m.id);
+      if (s?.status === 'confirmed') confirmed.push(m);
+      else if (s?.status === 'pending') pending.push(m);
+      else missing.push(m);
+    }
+
+    if (q) {
+      const hay = `${t.title} ${t.desc} ${scopeMembers.map((m) => m.displayName).join(' ')}`.toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+
+    const inc = missing.length > 0 || pending.length > 0;
+    if (inc) openTeamTasks++;
+    const urg = getUrgency(t.dueDate, !inc);
+    const pct = scopeMembers.length ? Math.round((confirmed.length / scopeMembers.length) * 100) : 100;
+    const barCls = !inc ? 'done' : pending.length ? 'warn' : '';
+    const isExp = state.expandedTaskIds.has(t.id);
+    const lbl = [missing.length ? `未交 ${missing.length} 人` : '', pending.length ? `待確認 ${pending.length} 人` : ''].filter(Boolean).join(' · ');
+
+    rows.push(
+      `<tr>` +
+        `<td>${typeBadge(t)}<div class="text-xs muted mt-4">${t.targetGroup === 'all' ? '全體' : esc(t.targetGroup)}</div></td>` +
+        `<td>${levelBadge(t.trackerLevel)}</td>` +
+        `<td><strong>${esc(t.title)}</strong><div class="text-xs muted">${esc(t.desc)}</div></td>` +
+        `<td><div class="mono text-sm">${esc(t.dueDate || '未定')}</div><div class="text-xs fw-bold ${urg.cls === 'red' ? 'text-red' : urg.cls === 'amber' ? 'text-amber' : ''}">${esc(urg.label)}</div></td>` +
+        `<td>` +
+          `<div class="prog-line"><progress class="prog-bar ${barCls}" max="100" value="${pct}"></progress><span class="prog-nums">${confirmed.length}/${scopeMembers.length}</span></div>` +
+          (lbl ? `<button class="expand-link" data-expand-team="${esc(t.id)}" type="button">${lbl} ${isExp ? '▴' : '▾'}</button>` : '<div class="expand-link ok">全員已確認</div>') +
+        `</td>` +
+        `<td class="nowrap">` +
+          (isManager && inc
+            ? `<button class="btn btn-xs btn-primary" data-send-chase="${esc(t.id)}" type="button">發送催繳通知</button>`
+            : '<span class="text-xs muted">-</span>') +
+        `</td>` +
+      `</tr>`
+    );
+
+    if (isExp && inc) {
+      rows.push(
+        `<tr class="row-expand"><td colspan="6">` +
+          (missing.length
+            ? `<div class="text-sm fw-bold text-red">未繳交（${missing.length} 人）：</div><div class="chip-wrap">${missing.map((m) => `<span class="chip missing">${esc(m.displayName)} <span class="text-xs muted">${esc(m.groupName)}</span></span>`).join('')}</div>`
+            : '') +
+          (pending.length
+            ? `<div class="text-sm fw-bold text-amber mt-8">待審核（${pending.length} 人）：</div><div class="chip-wrap">${pending.map((m) => `<span class="chip pending">${esc(m.displayName)} <span class="text-xs muted">${esc(m.groupName)}</span></span>`).join('')}</div>`
+            : '') +
+        `</td></tr>`
+      );
+    }
+  }
+
+  document.getElementById('badgeTeamOpen').textContent = String(openTeamTasks);
+  document.getElementById('teamCountHint').textContent = `共 ${rows.filter((r) => !r.startsWith('<tr class="row-expand"')).length} 筆`;
+  document.getElementById('teamTaskTbody').innerHTML =
+    rows.join('') || '<tr><td colspan="6"><div class="empty-state">目前篩選條件下沒有作業。</div></td></tr>';
+}
+
+function renderNoticesTab(announcements) {
+  const q = state.noticeSearch.trim().toLowerCase();
+  const list = announcements.filter((a) => !q || `${a.title} ${a.content} ${a.author}`.toLowerCase().includes(q));
+  document.getElementById('noticeList').innerHTML = list.length
+    ? list
+        .map((n) => {
+          const catCls = n.category === '重要' ? 'tag-red' : n.category === '行政' ? 'tag-amber' : 'tag-routine';
+          return (
+            `<article class="notice-item ${n.pinned ? 'pinned' : ''}">` +
+              `<div class="notice-meta">` +
+                (n.pinned ? '<span class="tag tag-dept">置頂</span>' : '') +
+                `<span class="tag ${catCls}">${esc(n.category)}</span>` +
+                `<span class="mono">${esc(n.date)}</span>` +
+                `<span>發布：${esc(n.author)}</span>` +
+              `</div>` +
+              `<div class="notice-title">${esc(n.title)}</div>` +
+              `<div class="notice-body">${esc(n.content)}</div>` +
+            `</article>`
+          );
+        })
+        .join('')
+    : '<div class="empty-state">沒有符合條件的公告。</div>';
+}
+
+function renderLinksTab(links) {
+  const lMap = { folder: 'DIR', ppt: 'PPT', xls: 'XLS', doc: 'DOC', pdf: 'PDF', web: 'WEB' };
+  document.getElementById('linksGrid').innerHTML = links.length
+    ? links
+        .map((l) => {
+          const href = sanitizeUrl(l.url) ?? '#';
+          if (href === '#') {
+            return (
+              `<div class="link-card link-card--placeholder">` +
+                `<div class="link-type">${esc(lMap[l.type] || 'LINK')}</div>` +
+                `<div><div class="fw-bold">${esc(l.title)} <span class="tag tag-slate">尚未設定</span></div><div class="text-sm muted">${esc(l.subtitle)}</div></div>` +
+              `</div>`
+            );
+          }
+          return (
+            `<a class="link-card" href="${esc(href)}" target="_blank" rel="noopener noreferrer">` +
+              `<div class="link-type">${esc(lMap[l.type] || 'LINK')}</div>` +
+              `<div><div class="fw-bold">${esc(l.title)}</div><div class="text-sm muted">${esc(l.subtitle)}</div></div>` +
+            `</a>`
+          );
+        })
+        .join('')
+    : '<div class="empty-state">尚未設定常用連結。</div>';
+}
+
+function renderManageTab() {
+  const { user, members, tasks, allUsers } = state.bootstrap;
+  const memberMap = new Map(members.map((m) => [m.id, m]));
+  const pendingItems = [];
+
+  for (const t of tasks) {
+    for (const s of t.submissions) {
+      if (s.status !== 'pending') continue;
+      const m = memberMap.get(s.userId);
+      if (!m) continue;
+      if (user.role === 'leader' && m.groupName !== user.groupName) continue;
+      pendingItems.push({ task: t, member: m, sub: s });
+    }
+  }
+
+  document.getElementById('badgeManagePending').textContent = String(pendingItems.length);
+  document.getElementById('manageQueueList').innerHTML = pendingItems.length
+    ? pendingItems
+        .map(
+          (it) =>
+            `<div class="queue-item">` +
+              `<div>` +
+                `${typeBadge(it.task)} <strong>${esc(it.task.title)}</strong> — ` +
+                `<span>${esc(it.member.displayName)}（${esc(it.member.groupName)}）</span>` +
+                (it.sub.note ? `<div class="text-xs muted mt-4">同仁備註：${esc(it.sub.note)}</div>` : '') +
+              `</div>` +
+              `<div class="flex-row-sm">` +
+                `<button class="btn btn-xs btn-green" data-rev-task="${esc(it.task.id)}" data-rev-user="${esc(it.member.id)}" data-rev-act="confirm" type="button">核准確認</button>` +
+                `<button class="btn btn-xs btn-danger" data-rev-task="${esc(it.task.id)}" data-rev-user="${esc(it.member.id)}" data-rev-act="reject" type="button">退回重交</button>` +
+              `</div>` +
+            `</div>`
+        )
+        .join('')
+    : '<div class="text-sm muted">目前沒有待審核的繳交回報。</div>';
+
+  if (user.role === 'admin' && Array.isArray(allUsers)) {
+    document.getElementById('adminUserTbody').innerHTML = allUsers
+      .map(
+        (u) =>
+          `<tr>` +
+            `<td class="mono">${esc(u.username)}</td>` +
+            `<td><strong>${esc(u.displayName)}</strong></td>` +
+            `<td>${esc(u.groupName)}</td>` +
+            `<td>${roleLabel(u.role)}</td>` +
+            `<td><span class="tag ${u.active ? 'tag-green' : 'tag-slate'}">${u.active ? '啟用中' : '已停用'}</span></td>` +
+            `<td>` +
+              `<button class="btn btn-xs ${u.active ? 'btn-danger' : 'btn-green'}" data-toggle-user="${esc(u.id)}" data-next-active="${u.active ? '0' : '1'}" type="button">${u.active ? '停用' : '啟用'}</button>` +
+            `</td>` +
+          `</tr>`
+      )
+      .join('');
+  }
+}
+
+function renderNotificationsModal() {
+  const list = state.bootstrap?.notifications || [];
+  document.getElementById('notifList').innerHTML = list.length
+    ? list
+        .map(
+          (n) =>
+            `<div class="notif-item ${n.isRead ? '' : 'unread'} type-${esc(n.type)}">` +
+              `<div>` +
+                `<div class="fw-bold">${esc(n.title)} ${n.isRead ? '' : '<span class="tag tag-red">未讀</span>'}</div>` +
+                `<div class="text-sm muted mt-4">${esc(n.body)}</div>` +
+                `<div class="text-xs muted mono mt-4">${esc(n.createdAt)}</div>` +
+              `</div>` +
+              (!n.isRead ? `<button class="btn btn-xs" data-read-notif="${esc(n.id)}" type="button">標為已讀</button>` : '') +
+            `</div>`
+        )
+        .join('')
+    : '<div class="empty-state">目前沒有個人通知紀錄。</div>';
+}
+
+/* ===== AUTH LIFECYCLE ===== */
+function enterAuthenticatedView(bootstrap, { triggerReminder = true } = {}) {
+  state.bootstrap = bootstrap;
+  document.getElementById('loginView').classList.add('hidden');
+  document.getElementById('appShell').classList.remove('hidden');
+  renderApp();
+
+  if (triggerReminder) {
+    setTimeout(() => openAutoReminderModal({ force: false }), 250);
+  }
+
+  clearInterval(state.pollTimer);
+  state.pollTimer = setInterval(async () => {
+    const latest = await api.bootstrap();
+    if (latest) {
+      state.bootstrap = latest;
+      renderApp();
+      openAutoReminderModal({ force: false });
+    }
+  }, 5 * 60 * 1000);
+}
+
+function enterLoginView() {
+  clearInterval(state.pollTimer);
+  state.bootstrap = null;
+  document.getElementById('appShell').classList.add('hidden');
+  document.getElementById('loginView').classList.remove('hidden');
+  document.getElementById('loginPassword').value = '';
+  document.getElementById('loginError').classList.add('hidden');
+  document.getElementById('loginUsername').focus();
+}
+
+/* ===== EVENT WIRING ===== */
+document.getElementById('loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const username = document.getElementById('loginUsername').value.trim();
+  const password = document.getElementById('loginPassword').value;
+  const errEl = document.getElementById('loginError');
+  errEl.classList.add('hidden');
+
+  try {
+    const data = await api.login(username, password);
+    enterAuthenticatedView(data, { triggerReminder: true });
+    showToast(`歡迎回來，${data.user.displayName}`);
+  } catch (err) {
+    errEl.textContent = err.message || '登入失敗';
+    errEl.classList.remove('hidden');
+  }
+});
+
+// Demo quick-login buttons (only visible in GitHub Pages static demo mode)
+document.getElementById('demoAccountsBox').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-demo-user]');
+  if (!btn || api.mode !== 'demo') return;
+  const uname = btn.dataset.demoUser;
+  const pwd = uname === 'makoto' ? 'Admin@2026' : 'Member@2026';
+  try {
+    const data = await api.login(uname, pwd);
+    enterAuthenticatedView(data, { triggerReminder: true });
+    showToast(`已以體驗帳號「${data.user.displayName}」登入`);
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+document.getElementById('btnResetDemo').addEventListener('click', () => {
+  if (!confirm('確定要將線上體驗資料重設為初始範例狀態？')) return;
+  api.resetDemo();
+  enterLoginView();
+  showToast('已重置體驗資料');
+});
+
+document.getElementById('btnLogout').addEventListener('click', async () => {
+  try {
+    await api.logout();
+  } catch {
+    // ignore
+  }
+  enterLoginView();
+  showToast('已安全登出');
+});
+
+document.querySelectorAll('.nav-tab').forEach((b) => {
+  b.addEventListener('click', () => switchTab(b.dataset.tab));
+});
+
+document.querySelectorAll('[data-my-status]').forEach((b) => {
+  b.addEventListener('click', () => {
+    state.myStatusFilter = b.dataset.myStatus;
+    document.querySelectorAll('[data-my-status]').forEach((x) => x.classList.toggle('active', x === b));
+    renderApp();
+  });
+});
+
+document.querySelectorAll('[data-my-type]').forEach((b) => {
+  b.addEventListener('click', () => {
+    state.myTypeFilter = b.dataset.myType;
+    document.querySelectorAll('[data-my-type]').forEach((x) => x.classList.toggle('active-ink', x === b));
+    renderApp();
+  });
+});
+
+document.getElementById('btnTriggerReminderNow').addEventListener('click', () => openAutoReminderModal({ force: true }));
+document.getElementById('btnRefreshData').addEventListener('click', async () => {
+  const latest = await api.bootstrap();
+  if (latest) {
+    state.bootstrap = latest;
+    renderApp();
+    showToast('已同步最新資料');
+  }
+});
+
+// Open submit dialog from My Tasks or Auto Reminder
+const openSubmitDialog = (taskId) => {
+  const task = state.bootstrap?.tasks.find((t) => t.id === taskId);
+  if (!task) return;
+  state.submittingTaskId = taskId;
+  const existing = task.submissions.find((s) => s.userId === state.bootstrap.user.id);
+  document.getElementById('submitTaskName').textContent = task.title;
+  document.getElementById('submitNoteInput').value = existing?.note || '';
+  if (autoReminderDialog.open) autoReminderDialog.close();
+  submitTaskDialog.showModal();
+};
+
+document.getElementById('myTaskList').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-open-submit]');
+  if (btn) openSubmitDialog(btn.dataset.openSubmit);
+});
+
+document.getElementById('autoReminderList').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-quick-submit]');
+  if (btn) openSubmitDialog(btn.dataset.quickSubmit);
+});
+
+document.getElementById('btnCloseSubmitDialog').addEventListener('click', () => submitTaskDialog.close());
+document.getElementById('btnCancelSubmitDialog').addEventListener('click', () => submitTaskDialog.close());
+document.getElementById('btnConfirmSubmitTask').addEventListener('click', async () => {
+  if (!state.submittingTaskId) return;
+  try {
+    const note = document.getElementById('submitNoteInput').value.trim();
+    state.bootstrap = await api.submitTask(state.submittingTaskId, note);
+    submitTaskDialog.close();
+    renderApp();
+    showToast('已送出繳交回報，並自動通知主管審核！');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+// Auto reminder actions
+document.getElementById('btnCloseAutoReminder').addEventListener('click', () => autoReminderDialog.close());
+document.getElementById('btnOkReminder').addEventListener('click', () => autoReminderDialog.close());
+document.getElementById('btnSnoozeReminder').addEventListener('click', () => {
+  const uid = state.bootstrap?.user?.id;
+  if (uid) localStorage.setItem(`dt_snooze_until_${uid}`, String(Date.now() + 30 * 60 * 1000));
+  autoReminderDialog.close();
+  showToast('已設定 30 分鐘後再提醒');
+});
+document.getElementById('btnMuteTodayReminder').addEventListener('click', () => {
+  const uid = state.bootstrap?.user?.id;
+  if (uid) localStorage.setItem(`dt_mute_day_${uid}`, todayDate());
+  autoReminderDialog.close();
+  showToast('今天將不再自動跳出提醒視窗');
+});
+
+// Notification center
+document.getElementById('btnOpenNotifications').addEventListener('click', () => {
+  renderNotificationsModal();
+  notifDialog.showModal();
+});
+document.getElementById('btnCloseNotifDialog').addEventListener('click', () => notifDialog.close());
+document.getElementById('btnMarkAllRead').addEventListener('click', async () => {
+  await api.markNotificationRead({ all: true });
+  for (const n of state.bootstrap.notifications) n.isRead = true;
+  renderNotificationsModal();
+  renderApp();
+  showToast('已全部標為已讀');
+});
+document.getElementById('notifList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-read-notif]');
+  if (!btn) return;
+  const nid = btn.dataset.readNotif;
+  await api.markNotificationRead({ notificationId: nid });
+  const target = state.bootstrap.notifications.find((n) => n.id === nid);
+  if (target) target.isRead = true;
+  renderNotificationsModal();
+  renderApp();
+});
+
+// Personal settings & password change
+document.getElementById('btnOpenSettings').addEventListener('click', () => {
+  const u = state.bootstrap.user;
+  document.getElementById('prefPopup').checked = u.notifyPopup;
+  document.getElementById('prefDesktop').checked = u.notifyDesktop;
+  document.getElementById('prefRemindDays').value = String(u.remindDays || 3);
+  document.getElementById('pwdCurrent').value = '';
+  document.getElementById('pwdNew').value = '';
+  settingsDialog.showModal();
+});
+document.getElementById('btnCloseSettingsDialog').addEventListener('click', () => settingsDialog.close());
+document.getElementById('btnSavePrefs').addEventListener('click', async () => {
+  let notifyDesktop = document.getElementById('prefDesktop').checked;
+  if (notifyDesktop && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') {
+      notifyDesktop = false;
+      document.getElementById('prefDesktop').checked = false;
+      showToast('瀏覽器未允許桌面通知，已維持關閉');
+    }
+  }
+  const res = await api.updatePreferences({
+    notifyPopup: document.getElementById('prefPopup').checked,
+    notifyDesktop,
+    remindDays: Number(document.getElementById('prefRemindDays').value) || 3,
+  });
+  if (res.user) state.bootstrap.user = res.user;
+  showToast('個人提醒設定已儲存');
+});
+document.getElementById('btnChangePassword').addEventListener('click', async () => {
+  try {
+    await api.changePassword(document.getElementById('pwdCurrent').value, document.getElementById('pwdNew').value);
+    document.getElementById('pwdCurrent').value = '';
+    document.getElementById('pwdNew').value = '';
+    showToast('密碼已成功更新！');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+// Team tab filters & chase
+document.querySelectorAll('[data-team-level]').forEach((b) => {
+  b.addEventListener('click', () => {
+    state.teamLevel = b.dataset.teamLevel;
+    document.querySelectorAll('[data-team-level]').forEach((x) => x.classList.toggle('active', x === b));
+    renderApp();
+  });
+});
+document.getElementById('teamGroupFilter').addEventListener('change', (e) => {
+  state.teamGroup = e.target.value;
+  renderApp();
+});
+document.getElementById('teamSearch').addEventListener('input', (e) => {
+  state.teamSearch = e.target.value;
+  renderApp();
+});
+document.getElementById('teamTaskTbody').addEventListener('click', async (e) => {
+  const exp = e.target.closest('[data-expand-team]');
+  if (exp) {
+    const id = exp.dataset.expandTeam;
+    state.expandedTaskIds.has(id) ? state.expandedTaskIds.delete(id) : state.expandedTaskIds.add(id);
+    renderApp();
+    return;
+  }
+  const chaseBtn = e.target.closest('[data-send-chase]');
+  if (chaseBtn) {
+    try {
+      const res = await api.sendChase(chaseBtn.dataset.sendChase);
+      if (res.bootstrap) state.bootstrap = res.bootstrap;
+      renderApp();
+      showToast(`已發送催繳通知給 ${res.notifiedCount} 位未完成同仁！`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+});
+
+document.getElementById('noticeSearch').addEventListener('input', (e) => {
+  state.noticeSearch = e.target.value;
+  renderApp();
+});
+
+// Manage tab actions
+document.getElementById('manageQueueList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-rev-task]');
+  if (!btn) return;
+  const tid = btn.dataset.revTask;
+  const uid = btn.dataset.revUser;
+  const act = btn.dataset.revAct;
+  let reason = '';
+  if (act === 'reject') {
+    reason = prompt('請輸入退回原因（將通知同仁）：', '資料不完整，請確認後補交');
+    if (reason === null) return;
+  }
+  try {
+    state.bootstrap = await api.reviewSubmission(tid, uid, act, reason);
+    renderApp();
+    showToast(act === 'confirm' ? '已核准並通知同仁' : '已退回並發送重交通知');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+document.getElementById('btnResetManageTask').addEventListener('click', () => {
+  document.getElementById('mTaskEditId').value = '';
+  document.getElementById('mTaskTitle').value = '';
+  document.getElementById('mTaskDesc').value = '';
+  document.getElementById('mTaskDue').value = '';
+});
+
+document.getElementById('btnSaveManageTask').addEventListener('click', async () => {
+  const title = document.getElementById('mTaskTitle').value.trim();
+  if (!title) return showToast('請輸入作業名稱');
+  try {
+    state.bootstrap = await api.createTask({
+      title,
+      desc: document.getElementById('mTaskDesc').value.trim(),
+      taskType: document.getElementById('mTaskType').value,
+      cycle: document.getElementById('mTaskCycle').value.trim(),
+      trackerLevel: document.getElementById('mTaskLevel').value,
+      targetGroup: document.getElementById('mTaskTargetGroup').value,
+      dueDate: fromDatetimeLocal(document.getElementById('mTaskDue').value),
+    });
+    document.getElementById('btnResetManageTask').click();
+    renderApp();
+    showToast('新作業已發布，並已自動發送通知給適用成員！');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+document.getElementById('btnSaveManageNotice').addEventListener('click', async () => {
+  const title = document.getElementById('mNoticeTitle').value.trim();
+  if (!title) return showToast('請輸入公告標題');
+  try {
+    state.bootstrap = await api.createAnnouncement({
+      title,
+      category: document.getElementById('mNoticeCategory').value,
+      pinned: document.getElementById('mNoticePinned').checked,
+      content: document.getElementById('mNoticeContent').value.trim(),
+    });
+    document.getElementById('mNoticeTitle').value = '';
+    document.getElementById('mNoticeContent').value = '';
+    document.getElementById('mNoticePinned').checked = false;
+    renderApp();
+    showToast('公告已發布');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+document.getElementById('btnSaveManageLink').addEventListener('click', async () => {
+  const title = document.getElementById('mLinkTitle').value.trim();
+  if (!title) return showToast('請輸入連結名稱');
+  try {
+    state.bootstrap = await api.createLink({
+      title,
+      subtitle: document.getElementById('mLinkSub').value.trim(),
+      type: document.getElementById('mLinkType').value,
+      url: document.getElementById('mLinkUrl').value.trim() || '#',
+    });
+    document.getElementById('mLinkTitle').value = '';
+    document.getElementById('mLinkSub').value = '';
+    document.getElementById('mLinkUrl').value = '';
+    renderApp();
+    showToast('常用連結已新增');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+document.getElementById('btnCreateUser').addEventListener('click', async () => {
+  try {
+    state.bootstrap = await api.createUser({
+      username: document.getElementById('uNewUsername').value.trim(),
+      displayName: document.getElementById('uNewName').value.trim(),
+      groupName: document.getElementById('uNewGroup').value.trim() || '未分組',
+      role: document.getElementById('uNewRole').value,
+      password: document.getElementById('uNewPassword').value,
+    });
+    document.getElementById('uNewUsername').value = '';
+    document.getElementById('uNewName').value = '';
+    document.getElementById('uNewPassword').value = '';
+    renderApp();
+    showToast('已建立新內網帳號！');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+document.getElementById('adminUserTbody').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-toggle-user]');
+  if (!btn) return;
+  try {
+    state.bootstrap = await api.toggleUserActive(btn.dataset.toggleUser, btn.dataset.nextActive === '1');
+    renderApp();
+    showToast('帳號狀態已更新');
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+/* ===== STARTUP ===== */
+(async () => {
+  const mode = await api.detectMode();
+  const strip = document.getElementById('modeStrip');
+  const stripText = document.getElementById('modeStripText');
+  strip.classList.remove('hidden');
+
+  if (mode === 'server') {
+    stripText.textContent = '公司內網伺服器模式｜自有 SQLite 資料庫與獨立帳號認證（不連外網）';
+    document.getElementById('demoAccountsBox').classList.add('hidden');
+    document.getElementById('btnResetDemo').classList.add('hidden');
+  } else {
+    strip.classList.add('mode-strip--demo');
+    stripText.textContent = 'GitHub Pages 線上體驗模式｜無外網後端時自動以本機儲存模擬；內網部署請執行 npm start 或 Docker';
+    document.getElementById('demoAccountsBox').classList.remove('hidden');
+    document.getElementById('btnResetDemo').classList.remove('hidden');
+  }
+
+  const existing = await api.bootstrap();
+  if (existing) {
+    enterAuthenticatedView(existing, { triggerReminder: true });
+  } else {
+    enterLoginView();
+  }
+})();

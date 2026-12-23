@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="DT部門線上作業追蹤與個人化通知系統：支援公司內網自有帳號登入、個人待辦追蹤、到期自動跳出提醒與主管審核。">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none';">
+  <title>DT首頁 — 線上作業追蹤與個人通知系統</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <!-- Runtime mode indicator -->
+  <div class="mode-strip hidden" id="modeStrip" role="status">
+    <span id="modeStripText">連線模式檢測中…</span>
+    <div class="flex-row-sm">
+      <button class="btn btn-xs hidden" id="btnResetDemo" type="button">重置體驗資料</button>
+    </div>
+  </div>
+
+  <!-- ==================== LOGIN SCREEN ==================== -->
+  <main class="login-shell" id="loginView">
+    <section class="login-card" aria-labelledby="loginHeading">
+      <div class="login-brand">
+        <span class="brand-mark">INTRANET</span>
+        <h1 class="login-title" id="loginHeading">DT首頁 員工登入</h1>
+      </div>
+      <p class="text-sm muted mb-12">
+        使用公司內網專屬帳號登入（不連線外網帳號），登入後即可查看個人作業追蹤與到期自動提醒通知。
+      </p>
+
+      <form id="loginForm" novalidate>
+        <div class="field">
+          <label for="loginUsername">內網帳號／工號</label>
+          <input id="loginUsername" name="username" type="text" autocomplete="username" placeholder="請輸入帳號" required>
+        </div>
+        <div class="field">
+          <label for="loginPassword">密碼</label>
+          <input id="loginPassword" name="password" type="password" autocomplete="current-password" placeholder="請輸入密碼" required>
+        </div>
+        <div class="err-msg hidden" id="loginError" role="alert"></div>
+        <button class="btn btn-primary btn-full mt-12" id="btnLoginSubmit" type="submit">登入系統</button>
+      </form>
+
+      <!-- Shown ONLY in GitHub Pages static demo mode (never shown in production intranet mode) -->
+      <div class="demo-accounts-box hidden" id="demoAccountsBox">
+        <div class="text-sm fw-bold">GitHub Pages 線上體驗模式 — 點選角色一鍵試用：</div>
+        <div class="text-xs muted mt-4">無外網後端時自動啟用本機模擬；正式上線請於公司內網執行 <code>npm start</code> 或 Docker 即可多人同步。</div>
+        <div class="demo-account-grid">
+          <button class="btn btn-xs" data-demo-user="lee" type="button">一般同仁（李俊傑）</button>
+          <button class="btn btn-xs" data-demo-user="wang" type="button">團隊主管（王小明）</button>
+          <button class="btn btn-xs btn-ink" data-demo-user="makoto" type="button">管理員（Makoto）</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== AUTHENTICATED APP ==================== -->
+  <div class="hidden" id="appShell">
+    <header class="masthead">
+      <div class="masthead-inner">
+        <div class="brand-group">
+          <span class="brand-mark">INTRANET</span>
+          <h1 class="brand-title" id="deptName">DT首頁</h1>
+          <span class="brand-sub" id="deptSubtitle">個人化作業追蹤・自動提醒・公司內網入口</span>
+        </div>
+        <div class="flex-row">
+          <span class="user-pill" id="userPill"></span>
+          <button class="btn btn-sm notif-bell-btn" id="btnOpenNotifications" type="button" aria-label="開啟個人通知中心">
+            通知 <span class="notif-dot hidden" id="notifUnreadBadge">0</span>
+          </button>
+          <button class="btn btn-sm" id="btnOpenSettings" type="button">提醒與密碼</button>
+          <button class="btn btn-sm btn-ink" id="btnLogout" type="button">登出</button>
+        </div>
+      </div>
+
+      <nav class="tab-bar" aria-label="主要分頁">
+        <div class="tab-bar-inner" role="tablist">
+          <button class="nav-tab active" id="tab-my" role="tab" aria-selected="true" aria-controls="panel-my" data-tab="my" type="button">
+            我的作業追蹤 <span class="tab-badge" id="badgeMyTodo">0</span>
+          </button>
+          <button class="nav-tab" id="tab-team" role="tab" aria-selected="false" aria-controls="panel-team" data-tab="team" type="button">
+            部門／團隊總覽 <span class="tab-badge" id="badgeTeamOpen">0</span>
+          </button>
+          <button class="nav-tab" id="tab-notices" role="tab" aria-selected="false" aria-controls="panel-notices" data-tab="notices" type="button">
+            部門公告 <span class="tab-badge" id="badgeNotices">0</span>
+          </button>
+          <button class="nav-tab" id="tab-links" role="tab" aria-selected="false" aria-controls="panel-links" data-tab="links" type="button">
+            常用連結 <span class="tab-badge" id="badgeLinks">0</span>
+          </button>
+          <button class="nav-tab hidden" id="tab-manage" role="tab" aria-selected="false" aria-controls="panel-manage" data-tab="manage" type="button">
+            審核與管理 <span class="tab-badge amber" id="badgeManagePending">0</span>
+          </button>
+        </div>
+      </nav>
+    </header>
+
+    <main class="container">
+      <!-- TAB 1: 我的作業追蹤（個人化首頁） -->
+      <section class="tab-panel active" id="panel-my" role="tabpanel" aria-labelledby="tab-my">
+        <div class="ledger">
+          <div class="ledger-cell">
+            <div class="ledger-label"><span>我的待繳作業</span><span class="tag tag-slate" id="myGroupTag">-</span></div>
+            <div class="ledger-value teal" id="myStatMissing">0</div>
+            <div class="ledger-note" id="myStatUrgentNote">逾期 0 · 24h急件 0</div>
+          </div>
+          <div class="ledger-cell">
+            <div class="ledger-label"><span>已回報待審核</span></div>
+            <div class="ledger-value amber" id="myStatPending">0</div>
+            <div class="ledger-note">等待主管確認</div>
+          </div>
+          <div class="ledger-cell">
+            <div class="ledger-label"><span>已完成確認</span></div>
+            <div class="ledger-value green" id="myStatConfirmed">0</div>
+            <div class="personal-bar-wrap">
+              <progress class="prog-bar done" id="myCompletionBar" max="100" value="0"></progress>
+              <span class="mono text-xs fw-bold" id="myCompletionPct">0%</span>
+            </div>
+          </div>
+          <div class="ledger-cell">
+            <div class="ledger-label"><span>未讀個人通知</span></div>
+            <div class="ledger-value red" id="myStatUnread">0</div>
+            <div class="ledger-note">含到期提醒與主管催繳</div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-head">
+            <div>
+              <div class="section-title">我的個人作業清單</div>
+              <div class="section-sub">僅列出指派給全體或你所屬組別的作業，依急迫度自動排序</div>
+            </div>
+            <div class="flex-row-sm">
+              <button class="btn btn-sm" id="btnTriggerReminderNow" type="button">檢視急件提醒彈窗</button>
+              <button class="btn btn-sm btn-primary" id="btnRefreshData" type="button">同步最新狀態</button>
+            </div>
+          </div>
+          <div class="toolbar">
+            <div class="filter-group">
+              <span class="filter-label">狀態</span>
+              <button class="seg-btn active" data-my-status="all" type="button">全部</button>
+              <button class="seg-btn" data-my-status="todo" type="button">未完成／退回</button>
+              <button class="seg-btn" data-my-status="pending" type="button">待審核</button>
+              <button class="seg-btn" data-my-status="confirmed" type="button">已完成</button>
+            </div>
+            <div class="filter-group">
+              <span class="filter-label">類型</span>
+              <button class="seg-btn active-ink" data-my-type="all" type="button">全部</button>
+              <button class="seg-btn" data-my-type="routine" type="button">例行</button>
+              <button class="seg-btn" data-my-type="once" type="button">單次</button>
+            </div>
+          </div>
+          <div class="my-task-list" id="myTaskList"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: 部門／團隊總覽 -->
+      <section class="tab-panel" id="panel-team" role="tabpanel" aria-labelledby="tab-team">
+        <div class="section">
+          <div class="section-head">
+            <div>
+              <div class="section-title">部門與團隊作業總覽</div>
+              <div class="section-sub">檢視各組繳交進度與未交名單；主管與管理員可直接發送系統催繳通知</div>
+            </div>
+            <span class="section-sub" id="teamCountHint">共 0 筆</span>
+          </div>
+          <div class="toolbar">
+            <div class="filter-group">
+              <span class="filter-label">層級</span>
+              <button class="seg-btn active" data-team-level="all" type="button">全部層級</button>
+              <button class="seg-btn" data-team-level="dept" type="button">部門主管</button>
+              <button class="seg-btn" data-team-level="team" type="button">團隊主管</button>
+              <select class="select-input ml-6" id="teamGroupFilter" aria-label="組別篩選">
+                <option value="all">全部組別</option>
+              </select>
+            </div>
+            <input class="search-input" id="teamSearch" type="search" aria-label="搜尋作業或成員" placeholder="搜尋作業或成員姓名…">
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>類型／對象</th>
+                  <th>層級</th>
+                  <th>作業名稱</th>
+                  <th>截止時間</th>
+                  <th>進度與未交名單</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="teamTaskTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: 部門公告 -->
+      <section class="tab-panel" id="panel-notices" role="tabpanel" aria-labelledby="tab-notices">
+        <div class="section">
+          <div class="section-head">
+            <div class="section-title">部門公告欄</div>
+            <input class="search-input" id="noticeSearch" type="search" aria-label="搜尋公告" placeholder="搜尋公告…">
+          </div>
+          <div id="noticeList"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: 常用連結 -->
+      <section class="tab-panel" id="panel-links" role="tabpanel" aria-labelledby="tab-links">
+        <div class="section">
+          <div class="section-head">
+            <div class="section-title">常用檔案與表單連結</div>
+          </div>
+          <div class="links-grid" id="linksGrid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 5: 審核與管理 (admin / leader only) -->
+      <section class="tab-panel" id="panel-manage" role="tabpanel" aria-labelledby="tab-manage">
+        <!-- Pending Review Queue -->
+        <div class="section">
+          <div class="section-head">
+            <div>
+              <div class="section-title">待審核回報佇列</div>
+              <div class="section-sub">核准或退回同仁繳交後，系統將自動發送個人通知給該位同仁</div>
+            </div>
+          </div>
+          <div class="section-body" id="manageQueueList"></div>
+        </div>
+
+        <!-- Create / Edit Task -->
+        <div class="section">
+          <div class="section-head">
+            <div class="section-title" id="manageTaskFormTitle">新增作業（自動發送通知給適用成員）</div>
+            <button class="btn btn-xs" id="btnResetManageTask" type="button">清空重填</button>
+          </div>
+          <div class="section-body">
+            <input type="hidden" id="mTaskEditId">
+            <div class="form-grid">
+              <div class="field span-2">
+                <label for="mTaskTitle">作業名稱 *</label>
+                <input id="mTaskTitle" type="text" placeholder="例如：每月工時表核對">
+              </div>
+              <div class="field">
+                <label for="mTaskDue">截止時間</label>
+                <input id="mTaskDue" type="datetime-local">
+              </div>
+              <div class="field">
+                <label for="mTaskType">作業類型</label>
+                <select id="mTaskType">
+                  <option value="routine">例行作業</option>
+                  <option value="once">單次作業</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="mTaskCycle">週期說明</label>
+                <input id="mTaskCycle" type="text" value="每月">
+              </div>
+              <div class="field">
+                <label for="mTaskLevel">追蹤層級</label>
+                <select id="mTaskLevel">
+                  <option value="dept">部門主管</option>
+                  <option value="team">團隊主管</option>
+                  <option value="both">部門＋團隊雙層</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="mTaskTargetGroup">指派對象組別</label>
+                <select id="mTaskTargetGroup">
+                  <option value="all">全體成員</option>
+                </select>
+              </div>
+              <div class="field span-2">
+                <label for="mTaskDesc">作業說明</label>
+                <input id="mTaskDesc" type="text" placeholder="填寫上傳路徑或注意事項">
+              </div>
+            </div>
+            <div class="flex-end mt-10">
+              <button class="btn btn-sm btn-primary" id="btnSaveManageTask" type="button">儲存並發布作業</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Announcements & Links quick add -->
+        <div class="grid-2">
+          <div class="section">
+            <div class="section-head"><div class="section-title">發布部門公告</div></div>
+            <div class="section-body">
+              <div class="field">
+                <label for="mNoticeTitle">標題 *</label>
+                <input id="mNoticeTitle" type="text">
+              </div>
+              <div class="flex-row mb-10">
+                <select id="mNoticeCategory" class="select-input">
+                  <option value="重要">重要</option>
+                  <option value="行政">行政</option>
+                  <option value="例行">例行</option>
+                </select>
+                <label class="inline-check"><input type="checkbox" id="mNoticePinned"> 置頂</label>
+              </div>
+              <div class="field">
+                <label for="mNoticeContent">內容</label>
+                <textarea id="mNoticeContent"></textarea>
+              </div>
+              <button class="btn btn-sm btn-primary" id="btnSaveManageNotice" type="button">發布公告</button>
+            </div>
+          </div>
+
+          <div class="section">
+            <div class="section-head"><div class="section-title">新增常用連結</div></div>
+            <div class="section-body">
+              <div class="field">
+                <label for="mLinkTitle">連結名稱 *</label>
+                <input id="mLinkTitle" type="text">
+              </div>
+              <div class="field">
+                <label for="mLinkSub">說明文字</label>
+                <input id="mLinkSub" type="text">
+              </div>
+              <div class="field">
+                <label for="mLinkType">類型</label>
+                <select id="mLinkType">
+                  <option value="folder">資料夾</option>
+                  <option value="ppt">簡報</option>
+                  <option value="xls">試算表</option>
+                  <option value="doc">文件</option>
+                  <option value="pdf">PDF</option>
+                  <option value="web">網頁</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="mLinkUrl">網址（僅允許安全協議或 #）</label>
+                <input id="mLinkUrl" type="text" placeholder="https://... 或 #">
+              </div>
+              <button class="btn btn-sm btn-primary" id="btnSaveManageLink" type="button">新增連結</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Admin-only User Accounts -->
+        <div class="section hidden" id="adminUsersSection">
+          <div class="section-head">
+            <div>
+              <div class="section-title">內網帳號與權限管理（僅管理員）</div>
+              <div class="section-sub">所有密碼皆於後端採 scrypt 加鹽雜湊儲存，不連外網帳號</div>
+            </div>
+          </div>
+          <div class="section-body">
+            <div class="form-grid mb-12">
+              <div class="field"><label for="uNewUsername">登入帳號 *</label><input id="uNewUsername" type="text" placeholder="例如：lin01"></div>
+              <div class="field"><label for="uNewName">姓名 *</label><input id="uNewName" type="text" placeholder="例如：林雅婷"></div>
+              <div class="field"><label for="uNewGroup">組別</label><input id="uNewGroup" type="text" placeholder="例如：第一組"></div>
+              <div class="field">
+                <label for="uNewRole">角色權限</label>
+                <select id="uNewRole">
+                  <option value="member">一般同仁</option>
+                  <option value="leader">團隊主管</option>
+                  <option value="admin">系統管理員</option>
+                </select>
+              </div>
+              <div class="field"><label for="uNewPassword">初始密碼（至少 8 碼）*</label><input id="uNewPassword" type="password" placeholder="至少 8 個字元"></div>
+              <div class="field flex-end"><button class="btn btn-sm btn-primary" id="btnCreateUser" type="button">建立內網帳號</button></div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>帳號</th><th>姓名</th><th>組別</th><th>角色</th><th>狀態</th><th>操作</th></tr></thead>
+                <tbody id="adminUserTbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span id="footerInfo">DT首頁 內網線上版 · v1.0.0</span>
+      <span>100% 內網獨立認證・零外網帳號依賴</span>
+    </footer>
+  </div>
+
+  <!-- ==================== DIALOG 1: AUTO REMINDER POPUP ==================== -->
+  <dialog class="portal-dialog" id="autoReminderDialog" aria-labelledby="autoReminderTitle">
+    <div class="modal-head modal-head--alert">
+      <span id="autoReminderTitle">個人作業繳交提醒</span>
+      <button class="btn btn-xs" id="btnCloseAutoReminder" type="button">關閉</button>
+    </div>
+    <div class="modal-body">
+      <p class="text-sm mb-10" id="autoReminderSummary"></p>
+      <div id="autoReminderList"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-sm" id="btnSnoozeReminder" type="button">30 分鐘後再提醒</button>
+      <button class="btn btn-sm" id="btnMuteTodayReminder" type="button">今日不再自動跳出</button>
+      <button class="btn btn-sm btn-primary" id="btnOkReminder" type="button">我知道了</button>
+    </div>
+  </dialog>
+
+  <!-- ==================== DIALOG 2: SUBMIT TASK ==================== -->
+  <dialog class="portal-dialog" id="submitTaskDialog" aria-labelledby="submitTaskTitle">
+    <div class="modal-head">
+      <span id="submitTaskTitle">回報「我已繳交」</span>
+      <button class="btn btn-xs" id="btnCloseSubmitDialog" type="button">關閉</button>
+    </div>
+    <div class="modal-body">
+      <div class="mb-10">作業：<strong id="submitTaskName"></strong></div>
+      <div class="field">
+        <label for="submitNoteInput">繳交備註（選填，例如檔案位置或完成編號）</label>
+        <textarea id="submitNoteInput" placeholder="例如：已上傳至內網週報夾 / 完成編號 #1234"></textarea>
+      </div>
+      <div class="text-sm muted">送出後將即時標記為「待主管審核」，並自動發送通知給主管與管理員。</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-sm" id="btnCancelSubmitDialog" type="button">取消</button>
+      <button class="btn btn-sm btn-primary" id="btnConfirmSubmitTask" type="button">確認送出回報</button>
+    </div>
+  </dialog>
+
+  <!-- ==================== DIALOG 3: NOTIFICATION CENTER ==================== -->
+  <dialog class="portal-dialog" id="notifDialog" aria-labelledby="notifDialogTitle">
+    <div class="modal-head">
+      <span id="notifDialogTitle">個人通知中心</span>
+      <div class="flex-row-sm">
+        <button class="btn btn-xs" id="btnMarkAllRead" type="button">全部標為已讀</button>
+        <button class="btn btn-xs" id="btnCloseNotifDialog" type="button">關閉</button>
+      </div>
+    </div>
+    <div class="modal-body">
+      <div class="notif-list" id="notifList"></div>
+    </div>
+  </dialog>
+
+  <!-- ==================== DIALOG 4: PERSONAL SETTINGS & PASSWORD ==================== -->
+  <dialog class="portal-dialog" id="settingsDialog" aria-labelledby="settingsDialogTitle">
+    <div class="modal-head">
+      <span id="settingsDialogTitle">個人提醒偏好與密碼變更</span>
+      <button class="btn btn-xs" id="btnCloseSettingsDialog" type="button">關閉</button>
+    </div>
+    <div class="modal-body">
+      <div class="fw-bold mb-6">自動提醒設定</div>
+      <div class="field">
+        <label class="inline-check">
+          <input type="checkbox" id="prefPopup">
+          登入與到期前自動跳出作業提醒視窗
+        </label>
+      </div>
+      <div class="field">
+        <label class="inline-check">
+          <input type="checkbox" id="prefDesktop">
+          啟用瀏覽器桌面通知（Web Notification API，不靠外網）
+        </label>
+      </div>
+      <div class="field">
+        <label for="prefRemindDays">提前提醒天數（1–14 天）</label>
+        <input id="prefRemindDays" type="number" min="1" max="14" value="3">
+      </div>
+      <button class="btn btn-sm btn-primary" id="btnSavePrefs" type="button">儲存提醒設定</button>
+
+      <div class="divider-top">
+        <div class="fw-bold mb-6">修改登入密碼</div>
+        <div class="field"><label for="pwdCurrent">目前密碼</label><input id="pwdCurrent" type="password" autocomplete="current-password"></div>
+        <div class="field"><label for="pwdNew">新密碼（至少 8 碼）</label><input id="pwdNew" type="password" autocomplete="new-password"></div>
+        <button class="btn btn-sm btn-ink" id="btnChangePassword" type="button">更新密碼</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

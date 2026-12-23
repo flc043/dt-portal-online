@@ -1,0 +1,438 @@
+/**
+ * 雙模式資料層 (public/api.js)
+ * - 內網伺服器模式：連線自架 Node.js + SQLite REST API（HttpOnly Cookie + CSRF）
+ * - GitHub Pages 線上體驗模式：偵測無後端時自動啟用本機模擬，供線上操作與展示
+ */
+
+const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1';
+const DEMO_SESSION_KEY = 'dt_portal_online_demo_uid_v1';
+
+const pad2 = (n) => String(n).padStart(2, '0');
+export const nowTimestamp = (offsetHours = 0) => {
+  const d = new Date(Date.now() + offsetHours * 36e5);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+};
+export const todayDate = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+};
+export const sanitizeUrl = (url) => {
+  const cleaned = String(url ?? '').replace(/[\u0000-\u001f\u007f]+/g, '').trim();
+  if (!cleaned || cleaned === '#') return '#';
+  if (cleaned.startsWith('//')) return null;
+  const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(cleaned);
+  if (m) return ['http', 'https', 'mailto', 'file'].includes(m[1].toLowerCase()) ? cleaned : null;
+  return cleaned.includes(':') ? null : cleaned;
+};
+
+const uid = (p) => `${p}_${(globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)).replace(/-/g, '').slice(0, 10)}`;
+
+function createDemoSeed() {
+  const now = nowTimestamp();
+  return {
+    settings: {
+      deptName: 'DT首頁',
+      subtitle: '個人化作業追蹤・自動提醒・公司內網入口',
+      updatedBy: '部門行政窗口',
+      version: '1.0.0',
+    },
+    users: [
+      { id: 'u_admin', username: 'makoto', displayName: 'Makoto（管理員）', groupName: '行政組', email: 'makoto@intranet.local', role: 'admin', demoPass: 'Admin@2026', active: true, notifyPopup: true, notifyDesktop: false, remindDays: 3, createdAt: now },
+      { id: 'u_wang', username: 'wang', displayName: '王小明', groupName: '第一組', email: 'wang@intranet.local', role: 'leader', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: false, remindDays: 3, createdAt: now },
+      { id: 'u_chen', username: 'chen', displayName: '陳大華', groupName: '第一組', email: 'chen@intranet.local', role: 'member', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: false, remindDays: 3, createdAt: now },
+      { id: 'u_chang', username: 'chang', displayName: '張志豪', groupName: '第二組', email: 'chang@intranet.local', role: 'leader', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: false, remindDays: 3, createdAt: now },
+      { id: 'u_lee', username: 'lee', displayName: '李俊傑', groupName: '第二組', email: 'lee@intranet.local', role: 'member', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: false, remindDays: 3, createdAt: now },
+      { id: 'u_wu', username: 'wu', displayName: '吳佩珊', groupName: '行政組', email: 'wu@intranet.local', role: 'member', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: false, remindDays: 3, createdAt: now },
+    ],
+    tasks: [
+      {
+        id: 't01', title: '每月工時表核對', desc: '確認加班與請假紀錄無誤後送出', taskType: 'routine', cycle: '每月',
+        trackerLevel: 'dept', targetGroup: 'all', dueDate: nowTimestamp(16), trackMissing: true, createdBy: 'u_admin', createdAt: now,
+        submissions: [
+          { userId: 'u_admin', status: 'confirmed', note: '已確認', rejectReason: '', submittedAt: now },
+          { userId: 'u_wang', status: 'confirmed', note: '第一組工時已核對', rejectReason: '', submittedAt: now },
+          { userId: 'u_chen', status: 'pending', note: '已完成核對，請審核', rejectReason: '', submittedAt: now },
+          { userId: 'u_wu', status: 'confirmed', note: 'OK', rejectReason: '', submittedAt: now },
+        ],
+      },
+      {
+        id: 't02', title: '年底資訊安全宣導測驗', desc: '完成公司內網資安宣導測驗並保留完成編號', taskType: 'once', cycle: '單次',
+        trackerLevel: 'both', targetGroup: 'all', dueDate: nowTimestamp(-18), trackMissing: true, createdBy: 'u_admin', createdAt: now,
+        submissions: [
+          { userId: 'u_admin', status: 'confirmed', note: '測驗 100 分', rejectReason: '', submittedAt: now },
+          { userId: 'u_wang', status: 'confirmed', note: '完成編號 #A8821', rejectReason: '', submittedAt: now },
+          { userId: 'u_chang', status: 'rejected', note: '已補考', rejectReason: '截圖未包含個人工號，請重新確認並回報', submittedAt: now },
+        ],
+      },
+      {
+        id: 't03', title: '每週工作週報', desc: '於內網週報區填寫本週進度與下週重點', taskType: 'routine', cycle: '每週',
+        trackerLevel: 'team', targetGroup: 'all', dueDate: nowTimestamp(42), trackMissing: true, createdBy: 'u_wang', createdAt: now,
+        submissions: [
+          { userId: 'u_admin', status: 'confirmed', note: '', rejectReason: '', submittedAt: now },
+          { userId: 'u_wang', status: 'confirmed', note: '', rejectReason: '', submittedAt: now },
+          { userId: 'u_wu', status: 'pending', note: '已上傳至週報夾', rejectReason: '', submittedAt: now },
+        ],
+      },
+      {
+        id: 't04', title: '第二組設備校驗紀錄', desc: '確認第二組測試機台標籤與校驗日期', taskType: 'once', cycle: '單次',
+        trackerLevel: 'team', targetGroup: '第二組', dueDate: nowTimestamp(96), trackMissing: true, createdBy: 'u_chang', createdAt: now,
+        submissions: [],
+      },
+      {
+        id: 't05', title: '部門設備盤點表', desc: '核對配發筆電與資產編號', taskType: 'routine', cycle: '每季',
+        trackerLevel: 'dept', targetGroup: 'all', dueDate: nowTimestamp(168), trackMissing: false, createdBy: 'u_admin', createdAt: now,
+        submissions: ['u_admin', 'u_wang', 'u_chen', 'u_chang', 'u_lee', 'u_wu'].map((id) => ({
+          userId: id, status: 'confirmed', note: '', rejectReason: '', submittedAt: now,
+        })),
+      },
+    ],
+    notifications: [
+      { id: 'n01', userId: 'u_lee', type: 'chase', title: '主管催繳提醒：年底資訊安全宣導測驗', body: '此項單次作業已超過截止時間，請盡速完成並於系統點選「回報已繳交」。', taskId: 't02', isRead: false, createdAt: now },
+      { id: 'n02', userId: 'u_chang', type: 'rejected', title: '作業退回重交：年底資訊安全宣導測驗', body: '退回原因：截圖未包含個人工號，請重新確認並回報。', taskId: 't02', isRead: false, createdAt: now },
+      { id: 'n03', userId: 'u_admin', type: 'review', title: '待審核通知：2 筆同仁已回報繳交', body: '陳大華（每月工時表核對）、吳佩珊（每週工作週報）已回報完成，等待核准。', taskId: 't01', isRead: false, createdAt: now },
+    ],
+    announcements: [
+      { id: 'a01', title: 'DT首頁內網線上版啟用說明', content: '即日起請使用個人內網帳號登入，系統將自動追蹤個人待辦作業，並在到期前自動跳出通知提醒。', category: '重要', pinned: true, author: '部門行政窗口', date: todayDate() },
+      { id: 'a02', title: '部門週會簡報格式更新', content: '自本週起統一使用新版週報公版，請各組於每週五前完成回報。', category: '例行', pinned: false, author: '部門主管', date: todayDate() },
+    ],
+    links: [
+      { id: 'l01', title: '部門共用檔案入口', subtitle: '公司內網檔案伺服器', type: 'folder', url: '#' },
+      { id: 'l02', title: '週報簡報公版', subtitle: '最新部門公版範本', type: 'ppt', url: '#' },
+      { id: 'l03', title: '資安宣導教材與 SOP', subtitle: '內網知識庫文件', type: 'pdf', url: '#' },
+    ],
+  };
+}
+
+function loadDemoDb() {
+  try {
+    const raw = localStorage.getItem(DEMO_STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // ignore
+  }
+  const seed = createDemoSeed();
+  saveDemoDb(seed);
+  return seed;
+}
+
+function saveDemoDb(db) {
+  try {
+    localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(db));
+  } catch {
+    // ignore
+  }
+}
+
+function stripDemoUser(u) {
+  const { demoPass, ...pub } = u;
+  return pub;
+}
+
+function buildDemoBootstrap(db, userId) {
+  const rawUser = db.users.find((u) => u.id === userId && u.active);
+  if (!rawUser) return null;
+  const activeMembers = db.users.filter((u) => u.active).map(stripDemoUser);
+  const tasks = db.tasks.map((t) => ({
+    ...t,
+    applicableUserIds: activeMembers
+      .filter((u) => t.targetGroup === 'all' || u.groupName === t.targetGroup)
+      .map((u) => u.id),
+  }));
+  const payload = {
+    mode: 'demo',
+    user: stripDemoUser(rawUser),
+    csrfToken: 'demo',
+    settings: db.settings,
+    members: activeMembers,
+    tasks,
+    notifications: db.notifications.filter((n) => n.userId === rawUser.id),
+    announcements: db.announcements,
+    links: db.links,
+  };
+  if (rawUser.role === 'admin') {
+    payload.allUsers = db.users.map(stripDemoUser);
+  }
+  return payload;
+}
+
+export class PortalApiClient {
+  constructor() {
+    this.mode = 'detecting'; // 'server' | 'demo'
+    this.csrfToken = '';
+  }
+
+  async detectMode() {
+    try {
+      const res = await fetch('/api/health', { cache: 'no-store' });
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('application/json')) {
+        const data = await res.json();
+        if (data?.ok && data?.mode === 'server') {
+          this.mode = 'server';
+          return 'server';
+        }
+      }
+    } catch {
+      // Fall back to GitHub Pages static demo mode
+    }
+    this.mode = 'demo';
+    return 'demo';
+  }
+
+  async serverFetch(path, { method = 'GET', body } = {}) {
+    const headers = {};
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (method !== 'GET' && this.csrfToken) headers['X-CSRF-Token'] = this.csrfToken;
+    const res = await fetch(path, {
+      method,
+      headers,
+      credentials: 'same-origin',
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `請求失敗 (${res.status})`);
+    }
+    if (data.csrfToken) this.csrfToken = data.csrfToken;
+    if (data.bootstrap?.csrfToken) this.csrfToken = data.bootstrap.csrfToken;
+    return data;
+  }
+
+  async bootstrap() {
+    if (this.mode === 'server') {
+      try {
+        const res = await this.serverFetch('/api/auth/session');
+        return res.authenticated ? res.bootstrap : null;
+      } catch {
+        return null;
+      }
+    }
+    const uidSaved = sessionStorage.getItem(DEMO_SESSION_KEY);
+    if (!uidSaved) return null;
+    return buildDemoBootstrap(loadDemoDb(), uidSaved);
+  }
+
+  async login(username, password) {
+    if (this.mode === 'server') {
+      return await this.serverFetch('/api/auth/login', { method: 'POST', body: { username, password } });
+    }
+    const db = loadDemoDb();
+    const u = db.users.find((x) => x.username.toLowerCase() === String(username).trim().toLowerCase());
+    if (!u || !u.active || u.demoPass !== password) {
+      throw new Error('帳號或密碼錯誤，或帳號已停用');
+    }
+    sessionStorage.setItem(DEMO_SESSION_KEY, u.id);
+    return buildDemoBootstrap(db, u.id);
+  }
+
+  async logout() {
+    if (this.mode === 'server') {
+      await this.serverFetch('/api/auth/logout', { method: 'POST' });
+      this.csrfToken = '';
+      return;
+    }
+    sessionStorage.removeItem(DEMO_SESSION_KEY);
+  }
+
+  resetDemo() {
+    localStorage.removeItem(DEMO_STORAGE_KEY);
+    sessionStorage.removeItem(DEMO_SESSION_KEY);
+  }
+
+  async submitTask(taskId, note) {
+    if (this.mode === 'server') {
+      const res = await this.serverFetch(`/api/tasks/${encodeURIComponent(taskId)}/submit`, { method: 'POST', body: { note } });
+      return res.bootstrap;
+    }
+    const db = loadDemoDb();
+    const meId = sessionStorage.getItem(DEMO_SESSION_KEY);
+    const me = db.users.find((u) => u.id === meId);
+    const task = db.tasks.find((t) => t.id === taskId);
+    if (!me || !task) throw new Error('找不到作業');
+    const now = nowTimestamp();
+    task.submissions = task.submissions.filter((s) => s.userId !== me.id);
+    task.submissions.push({ userId: me.id, status: 'pending', note: String(note || '').trim(), rejectReason: '', submittedAt: now });
+    for (const r of db.users) {
+      if (r.active && r.id !== me.id && (r.role === 'admin' || (r.role === 'leader' && r.groupName === me.groupName))) {
+        db.notifications.unshift({ id: uid('n'), userId: r.id, type: 'review', title: `待審核回報：${task.title}`, body: `${me.displayName}（${me.groupName}）已回報完成。`, taskId, isRead: false, createdAt: now });
+      }
+    }
+    saveDemoDb(db);
+    return buildDemoBootstrap(db, me.id);
+  }
+
+  async reviewSubmission(taskId, userId, action, rejectReason = '') {
+    if (this.mode === 'server') {
+      const res = await this.serverFetch(`/api/tasks/${encodeURIComponent(taskId)}/review`, { method: 'POST', body: { userId, action, rejectReason } });
+      return res.bootstrap;
+    }
+    const db = loadDemoDb();
+    const meId = sessionStorage.getItem(DEMO_SESSION_KEY);
+    const me = db.users.find((u) => u.id === meId);
+    const task = db.tasks.find((t) => t.id === taskId);
+    if (!me || !task) throw new Error('找不到作業');
+    const now = nowTimestamp();
+    task.submissions = task.submissions.filter((s) => s.userId !== userId);
+    if (action === 'confirm') {
+      task.submissions.push({ userId, status: 'confirmed', note: '', rejectReason: '', submittedAt: now });
+      if (userId !== me.id) db.notifications.unshift({ id: uid('n'), userId, type: 'confirmed', title: `作業已核准：${task.title}`, body: `${me.displayName} 已確認你的作業繳交。`, taskId, isRead: false, createdAt: now });
+    } else if (action === 'reject') {
+      task.submissions.push({ userId, status: 'rejected', note: '', rejectReason: rejectReason || '請重新確認並補交', submittedAt: now });
+      db.notifications.unshift({ id: uid('n'), userId, type: 'rejected', title: `作業退回重交：${task.title}`, body: `${me.displayName} 已退回此項作業${rejectReason ? `，原因：${rejectReason}` : ''}。`, taskId, isRead: false, createdAt: now });
+    }
+    saveDemoDb(db);
+    return buildDemoBootstrap(db, me.id);
+  }
+
+  async sendChase(taskId) {
+    if (this.mode === 'server') {
+      return await this.serverFetch(`/api/tasks/${encodeURIComponent(taskId)}/chase`, { method: 'POST', body: {} });
+    }
+    const db = loadDemoDb();
+    const meId = sessionStorage.getItem(DEMO_SESSION_KEY);
+    const me = db.users.find((u) => u.id === meId);
+    const task = db.tasks.find((t) => t.id === taskId);
+    if (!me || !task) throw new Error('找不到作業');
+    const confirmedSet = new Set(task.submissions.filter((s) => s.status === 'confirmed').map((s) => s.userId));
+    const targets = db.users.filter((u) => u.active && (task.targetGroup === 'all' || u.groupName === task.targetGroup) && (me.role === 'admin' || u.groupName === me.groupName) && !confirmedSet.has(u.id));
+    const now = nowTimestamp();
+    for (const u of targets) {
+      db.notifications.unshift({ id: uid('n'), userId: u.id, type: 'chase', title: `催繳提醒：${task.title}`, body: `${me.displayName} 提醒你盡速完成「${task.title}」並於系統回報。`, taskId, isRead: false, createdAt: now });
+    }
+    saveDemoDb(db);
+    return { ok: true, notifiedCount: targets.length, bootstrap: buildDemoBootstrap(db, me.id) };
+  }
+
+  async createTask(payload) {
+    if (this.mode === 'server') {
+      const res = await this.serverFetch('/api/tasks', { method: 'POST', body: payload });
+      return res.bootstrap;
+    }
+    const db = loadDemoDb();
+    const meId = sessionStorage.getItem(DEMO_SESSION_KEY);
+    const me = db.users.find((u) => u.id === meId);
+    const id = uid('t');
+    const now = nowTimestamp();
+    const targetGroup = me.role === 'leader' ? me.groupName : (payload.targetGroup || 'all');
+    db.tasks.unshift({ ...payload, id, targetGroup, trackMissing: true, createdBy: me.id, createdAt: now, submissions: [] });
+    for (const u of db.users) {
+      if (u.active && u.id !== me.id && (targetGroup === 'all' || u.groupName === targetGroup)) {
+        db.notifications.unshift({ id: uid('n'), userId: u.id, type: 'new_task', title: `新作業指派：${payload.title}`, body: `截止時間：${payload.dueDate || '未定'}。`, taskId: id, isRead: false, createdAt: now });
+      }
+    }
+    saveDemoDb(db);
+    return buildDemoBootstrap(db, me.id);
+  }
+
+  async deleteTask(taskId) {
+    if (this.mode === 'server') {
+      const res = await this.serverFetch(`/api/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' });
+      return res.bootstrap;
+    }
+    const db = loadDemoDb();
+    db.tasks = db.tasks.filter((t) => t.id !== taskId);
+    saveDemoDb(db);
+    return buildDemoBootstrap(db, sessionStorage.getItem(DEMO_SESSION_KEY));
+  }
+
+  async createAnnouncement(payload) {
+    if (this.mode === 'server') {
+      const res = await this.serverFetch('/api/announcements', { method: 'POST', body: payload });
+      return res.bootstrap;
+    }
+    const db = loadDemoDb();
+    const me = db.users.find((u) => u.id === sessionStorage.getItem(DEMO_SESSION_KEY));
+    db.announcements.unshift({ id: uid('a'), ...payload, author: me?.displayName || '管理員', date: todayDate() });
+    saveDemoDb(db);
+    return buildDemoBootstrap(db, me.id);
+  }
+
+  async createLink(payload) {
+    const valid = sanitizeUrl(payload.url || '#');
+    if (valid === null) throw new Error('網址格式不安全或不受支援');
+    if (this.mode === 'server') {
+      const res = await this.serverFetch('/api/links', { method: 'POST', body: { ...payload, url: valid } });
+      return res.bootstrap;
+    }
+    const db = loadDemoDb();
+    db.links.push({ id: uid('l'), ...payload, url: valid });
+    saveDemoDb(db);
+    return buildDemoBootstrap(db, sessionStorage.getItem(DEMO_SESSION_KEY));
+  }
+
+  async createUser(payload) {
+    if (this.mode === 'server') {
+      const res = await this.serverFetch('/api/users', { method: 'POST', body: payload });
+      return res.bootstrap;
+    }
+    const db = loadDemoDb();
+    const username = String(payload.username || '').trim().toLowerCase();
+    if (!/^[a-z0-9._-]{2,40}$/.test(username)) throw new Error('帳號僅允許 2–40 碼英數字及 . _ -');
+    if ((payload.password || '').length < 8) throw new Error('密碼長度至少需要 8 個字元');
+    if (db.users.some((u) => u.username === username)) throw new Error('此登入帳號已存在');
+    db.users.push({
+      id: uid('u'), username, displayName: payload.displayName, groupName: payload.groupName || '未分組',
+      email: '', role: payload.role || 'member', demoPass: payload.password, active: true,
+      notifyPopup: true, notifyDesktop: false, remindDays: 3, createdAt: nowTimestamp(),
+    });
+    saveDemoDb(db);
+    return buildDemoBootstrap(db, sessionStorage.getItem(DEMO_SESSION_KEY));
+  }
+
+  async toggleUserActive(userId, active) {
+    if (this.mode === 'server') {
+      const res = await this.serverFetch(`/api/users/${encodeURIComponent(userId)}`, { method: 'PATCH', body: { active } });
+      return res.bootstrap;
+    }
+    const db = loadDemoDb();
+    const u = db.users.find((x) => x.id === userId);
+    if (!u) throw new Error('找不到帳號');
+    if (u.role === 'admin' && !active && db.users.filter((x) => x.role === 'admin' && x.active && x.id !== userId).length < 1) {
+      throw new Error('系統至少須保留 1 位啟用中的管理員');
+    }
+    u.active = active;
+    saveDemoDb(db);
+    return buildDemoBootstrap(db, sessionStorage.getItem(DEMO_SESSION_KEY));
+  }
+
+  async markNotificationRead({ notificationId = null, all = false }) {
+    if (this.mode === 'server') {
+      await this.serverFetch('/api/notifications/read', { method: 'POST', body: all ? { all: true } : { notificationId } });
+      return;
+    }
+    const db = loadDemoDb();
+    const meId = sessionStorage.getItem(DEMO_SESSION_KEY);
+    for (const n of db.notifications) {
+      if (n.userId === meId && (all || n.id === notificationId)) n.isRead = true;
+    }
+    saveDemoDb(db);
+  }
+
+  async updatePreferences(prefs) {
+    if (this.mode === 'server') {
+      return await this.serverFetch('/api/me/preferences', { method: 'PATCH', body: prefs });
+    }
+    const db = loadDemoDb();
+    const u = db.users.find((x) => x.id === sessionStorage.getItem(DEMO_SESSION_KEY));
+    if (u) {
+      u.notifyPopup = Boolean(prefs.notifyPopup);
+      u.notifyDesktop = Boolean(prefs.notifyDesktop);
+      u.remindDays = Math.min(14, Math.max(1, Number(prefs.remindDays) || 3));
+      saveDemoDb(db);
+    }
+    return { ok: true, user: stripDemoUser(u) };
+  }
+
+  async changePassword(currentPassword, newPassword) {
+    if (this.mode === 'server') {
+      return await this.serverFetch('/api/me/password', { method: 'POST', body: { currentPassword, newPassword } });
+    }
+    if (String(newPassword).length < 8) throw new Error('新密碼長度至少需要 8 個字元');
+    const db = loadDemoDb();
+    const u = db.users.find((x) => x.id === sessionStorage.getItem(DEMO_SESSION_KEY));
+    if (!u || u.demoPass !== currentPassword) throw new Error('目前密碼不正確');
+    u.demoPass = newPassword;
+    saveDemoDb(db);
+    return { ok: true };
+  }
+}
