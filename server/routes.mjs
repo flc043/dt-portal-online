@@ -293,6 +293,11 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     );
   }
 
+  if (method === 'GET' && pathname === '/api/auth/session') {
+    if (!ctx) return sendJson(res, 200, { authenticated: false });
+    return sendJson(res, 200, { authenticated: true, bootstrap: buildBootstrapPayload(db, ctx) });
+  }
+
   if (method === 'GET' && pathname === '/api/bootstrap') {
     assertAuthenticated(ctx);
     return sendJson(res, 200, buildBootstrapPayload(db, ctx));

@@ -1,0 +1,17 @@
+services:
+  dt-portal:
+    build: .
+    container_name: dt-portal-online
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      DB_PATH: "/app/data/portal.sqlite"
+      # 首次啟動前請修改為安全初始密碼，或於 .env 中設定
+      ADMIN_INIT_PASSWORD: "${ADMIN_INIT_PASSWORD:-Admin@2026}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}"
+      SESSION_DAYS: "7"
+    volumes:
+      - ./data:/app/data

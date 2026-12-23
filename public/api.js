@@ -201,7 +201,8 @@ export class PortalApiClient {
   async bootstrap() {
     if (this.mode === 'server') {
       try {
-        return await this.serverFetch('/api/bootstrap');
+        const res = await this.serverFetch('/api/auth/session');
+        return res.authenticated ? res.bootstrap : null;
       } catch {
         return null;
       }
