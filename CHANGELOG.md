@@ -3,6 +3,20 @@
 All notable changes to `dt-portal-online` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) and [Semantic Versioning](https://semver.org/lang/zh-TW/).
 
+## [1.2.0] - 2026-12-25
+### Changed
+- **行動端排版全面精修（P0 / P1）**：
+  - 壓縮 680px 以下頂部工具列高度（隱藏副標、精簡體驗條為單行、僅將分頁列設為黏性固定），讓手機第一屏即清晰看見待辦作業。
+  - 隱藏分頁列粗厚原生水平捲軸並加上右側淡出漸層提示。
+  - 手機版個人作業卡片改為縱向堆疊與全寬行動按鈕，消除文字擠壓斷字；「部門／團隊總覽」表格於窄螢幕自動轉為標籤化卡片視圖，完整呈現截止時間、進度與催繳按鈕。
+- **無障礙與觸控目標升級（P1 / P2）**：
+  - 全面放大按鈕與篩選控制項高度（桌機 `.btn-xs` ≥ 28px、`.btn-sm`/`.seg-btn` ≥ 32px；手機 ≥ 36–40px），符合 WCAG 2.2 觸控目標標準。
+  - 補齊 `role="tablist"` 鍵盤 `ArrowLeft` / `ArrowRight` / `Home` / `End` 切換與 `@media (prefers-reduced-motion: reduce)` 動效降級支援。
+  - 統一登入頁三顆體驗角色按鈕視覺權重與高度。
+- **強健度與 Design Tokens 收斂（P2 / P3）**：
+  - 新增 `withBusyButton` 防連點與「處理中…」狀態回饋，涵蓋登入、回報、審核、催繳與發布操作。
+  - 將 [styles.css](./public/styles.css) 所有寫死色碼收斂為 `:root` 語意變數。
+
 ## [1.1.0] - 2026-12-23
 ### Changed
 - 全體既有與新建帳號預設啟用**瀏覽器桌面通知**（`notifyDesktop: true` / SQLite `notify_desktop DEFAULT 1`）。

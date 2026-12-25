@@ -158,7 +158,7 @@ function seedInitialData(db, adminInitPassword) {
   insertSetting.run('deptName', 'DT首頁');
   insertSetting.run('subtitle', '個人化作業追蹤・自動提醒・公司內網入口');
   insertSetting.run('updatedBy', '部門行政窗口');
-  insertSetting.run('version', '1.1.0');
+  insertSetting.run('version', '1.2.0');
 
   const insertUser = db.prepare(`
     INSERT INTO users (id, username, display_name, group_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
@@ -246,7 +246,7 @@ function seedInitialData(db, adminInitPassword) {
 
 export function getPortalSettings(db) {
   const rows = db.prepare('SELECT key, value FROM settings').all();
-  const obj = { deptName: 'DT首頁', subtitle: '個人化作業追蹤・自動提醒・公司內網入口', updatedBy: '部門行政窗口', version: '1.1.0' };
+  const obj = { deptName: 'DT首頁', subtitle: '個人化作業追蹤・自動提醒・公司內網入口', updatedBy: '部門行政窗口', version: '1.2.0' };
   for (const r of rows) obj[r.key] = r.value;
   return obj;
 }

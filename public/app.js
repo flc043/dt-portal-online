@@ -68,6 +68,20 @@ const showToast = (msg) => {
   showToast._t = setTimeout(() => el.classList.remove('show'), 2800);
 };
 
+async function withBusyButton(btn, busyLabel, fn) {
+  if (!btn) return fn();
+  if (btn.disabled) return;
+  const originalText = btn.textContent;
+  btn.disabled = true;
+  if (busyLabel) btn.textContent = busyLabel;
+  try {
+    return await fn();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = originalText;
+  }
+}
+
 const roleLabel = (role) => (role === 'admin' ? '管理員' : role === 'leader' ? '團隊主管' : '一般同仁');
 const levelBadge = (lv) =>
   lv === 'dept' ? '<span class="tag tag-dept">部門主管</span>' : lv === 'team' ? '<span class="tag tag-team">團隊主管</span>' : '<span class="tag tag-both">部門＋團隊</span>';
@@ -280,7 +294,7 @@ function renderApp() {
 
   document.getElementById('userPill').innerHTML =
     `<strong>${esc(user.displayName)}</strong>` +
-    `<span class="text-xs muted">${esc(user.groupName)}</span>` +
+    `<span class="user-group-label text-xs muted">${esc(user.groupName)}</span>` +
     `<span class="tag ${user.role === 'admin' ? 'tag-dept' : user.role === 'leader' ? 'tag-team' : 'tag-slate'}">${roleLabel(user.role)}</span>`;
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
@@ -410,7 +424,7 @@ function renderMyTab(unreadCount) {
               ? `<div class="reject-callout">退回原因：${esc(mySub.rejectReason)}</div>`
               : '') +
           `</div>` +
-          `<div class="flex-row-sm">${actionBtn}</div>` +
+          `<div class="my-task-actions">${actionBtn}</div>` +
         `</div>`
       );
     })
@@ -459,19 +473,19 @@ function renderTeamTab(isManager) {
 
     rows.push(
       `<tr>` +
-        `<td>${typeBadge(t)}<div class="text-xs muted mt-4">${t.targetGroup === 'all' ? '全體' : esc(t.targetGroup)}</div></td>` +
-        `<td>${levelBadge(t.trackerLevel)}</td>` +
-        `<td><strong>${esc(t.title)}</strong><div class="text-xs muted">${esc(t.desc)}</div></td>` +
-        `<td><div class="mono text-sm">${esc(t.dueDate || '未定')}</div><div class="text-xs fw-bold ${urg.cls === 'red' ? 'text-red' : urg.cls === 'amber' ? 'text-amber' : ''}">${esc(urg.label)}</div></td>` +
-        `<td>` +
+        `<td data-label="類型／對象"><div class="td-content">${typeBadge(t)}<div class="text-xs muted mt-4">${t.targetGroup === 'all' ? '全體' : esc(t.targetGroup)}</div></div></td>` +
+        `<td data-label="追蹤層級"><div class="td-content">${levelBadge(t.trackerLevel)}</div></td>` +
+        `<td data-label="作業名稱"><div class="td-content"><strong>${esc(t.title)}</strong><div class="text-xs muted">${esc(t.desc)}</div></div></td>` +
+        `<td data-label="截止時間"><div class="td-content"><div class="mono text-sm">${esc(t.dueDate || '未定')}</div><div class="text-xs fw-bold ${urg.cls === 'red' ? 'text-red' : urg.cls === 'amber' ? 'text-amber' : ''}">${esc(urg.label)}</div></div></td>` +
+        `<td data-label="繳交進度"><div class="td-content">` +
           `<div class="prog-line"><progress class="prog-bar ${barCls}" max="100" value="${pct}"></progress><span class="prog-nums">${confirmed.length}/${scopeMembers.length}</span></div>` +
           (lbl ? `<button class="expand-link" data-expand-team="${esc(t.id)}" type="button">${lbl} ${isExp ? '▴' : '▾'}</button>` : '<div class="expand-link ok">全員已確認</div>') +
-        `</td>` +
-        `<td class="nowrap">` +
+        `</div></td>` +
+        `<td data-label="操作" class="nowrap"><div class="td-content">` +
           (isManager && inc
             ? `<button class="btn btn-xs btn-primary" data-send-chase="${esc(t.id)}" type="button">發送催繳通知</button>`
             : '<span class="text-xs muted">-</span>') +
-        `</td>` +
+        `</div></td>` +
       `</tr>`
     );
 
@@ -659,19 +673,22 @@ function enterLoginView() {
 /* ===== EVENT WIRING ===== */
 document.getElementById('loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
+  const btn = document.getElementById('btnLoginSubmit');
   const username = document.getElementById('loginUsername').value.trim();
   const password = document.getElementById('loginPassword').value;
   const errEl = document.getElementById('loginError');
   errEl.classList.add('hidden');
 
-  try {
-    const data = await api.login(username, password);
-    enterAuthenticatedView(data, { triggerReminder: true, fromUserGesture: true });
-    showToast(`歡迎回來，${data.user.displayName}`);
-  } catch (err) {
-    errEl.textContent = err.message || '登入失敗';
-    errEl.classList.remove('hidden');
-  }
+  await withBusyButton(btn, '登入中…', async () => {
+    try {
+      const data = await api.login(username, password);
+      enterAuthenticatedView(data, { triggerReminder: true, fromUserGesture: true });
+      showToast(`歡迎回來，${data.user.displayName}`);
+    } catch (err) {
+      errEl.textContent = err.message || '登入失敗';
+      errEl.classList.remove('hidden');
+    }
+  });
 });
 
 // Demo quick-login buttons (only visible in GitHub Pages static demo mode)
@@ -680,13 +697,15 @@ document.getElementById('demoAccountsBox').addEventListener('click', async (e) =
   if (!btn || api.mode !== 'demo') return;
   const uname = btn.dataset.demoUser;
   const pwd = uname === 'makoto' ? 'Admin@2026' : 'Member@2026';
-  try {
-    const data = await api.login(uname, pwd);
-    enterAuthenticatedView(data, { triggerReminder: true, fromUserGesture: true });
-    showToast(`已以體驗帳號「${data.user.displayName}」登入`);
-  } catch (err) {
-    showToast(err.message);
-  }
+  await withBusyButton(btn, '登入中…', async () => {
+    try {
+      const data = await api.login(uname, pwd);
+      enterAuthenticatedView(data, { triggerReminder: true, fromUserGesture: true });
+      showToast(`已以體驗帳號「${data.user.displayName}」登入`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 });
 
 document.getElementById('btnResetDemo').addEventListener('click', () => {
@@ -710,6 +729,27 @@ document.querySelectorAll('.nav-tab').forEach((b) => {
   b.addEventListener('click', () => switchTab(b.dataset.tab));
 });
 
+// Accessible keyboard navigation for role="tablist" (ArrowLeft / ArrowRight / Home / End)
+const tablistEl = document.querySelector('[role="tablist"]');
+if (tablistEl) {
+  tablistEl.addEventListener('keydown', (e) => {
+    const visibleTabs = Array.from(tablistEl.querySelectorAll('.nav-tab:not(.hidden)'));
+    const idx = visibleTabs.indexOf(document.activeElement);
+    if (idx < 0) return;
+    let nextIdx = idx;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % visibleTabs.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + visibleTabs.length) % visibleTabs.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = visibleTabs.length - 1;
+    else return;
+
+    e.preventDefault();
+    const target = visibleTabs[nextIdx];
+    target.focus();
+    switchTab(target.dataset.tab);
+  });
+}
+
 document.querySelectorAll('[data-my-status]').forEach((b) => {
   b.addEventListener('click', () => {
     state.myStatusFilter = b.dataset.myStatus;
@@ -727,13 +767,15 @@ document.querySelectorAll('[data-my-type]').forEach((b) => {
 });
 
 document.getElementById('btnTriggerReminderNow').addEventListener('click', () => openAutoReminderModal({ force: true }));
-document.getElementById('btnRefreshData').addEventListener('click', async () => {
-  const latest = await api.bootstrap();
-  if (latest) {
-    state.bootstrap = latest;
-    renderApp();
-    showToast('已同步最新資料');
-  }
+document.getElementById('btnRefreshData').addEventListener('click', async (e) => {
+  await withBusyButton(e.currentTarget, '同步中…', async () => {
+    const latest = await api.bootstrap();
+    if (latest) {
+      state.bootstrap = latest;
+      renderApp();
+      showToast('已同步最新資料');
+    }
+  });
 });
 
 // Open submit dialog from My Tasks or Auto Reminder
@@ -760,17 +802,19 @@ document.getElementById('autoReminderList').addEventListener('click', (e) => {
 
 document.getElementById('btnCloseSubmitDialog').addEventListener('click', () => submitTaskDialog.close());
 document.getElementById('btnCancelSubmitDialog').addEventListener('click', () => submitTaskDialog.close());
-document.getElementById('btnConfirmSubmitTask').addEventListener('click', async () => {
+document.getElementById('btnConfirmSubmitTask').addEventListener('click', async (e) => {
   if (!state.submittingTaskId) return;
-  try {
-    const note = document.getElementById('submitNoteInput').value.trim();
-    state.bootstrap = await api.submitTask(state.submittingTaskId, note);
-    submitTaskDialog.close();
-    renderApp();
-    showToast('已送出繳交回報，並自動通知主管審核！');
-  } catch (err) {
-    showToast(err.message);
-  }
+  await withBusyButton(e.currentTarget, '送出中…', async () => {
+    try {
+      const note = document.getElementById('submitNoteInput').value.trim();
+      state.bootstrap = await api.submitTask(state.submittingTaskId, note);
+      submitTaskDialog.close();
+      renderApp();
+      showToast('已送出繳交回報，並自動通知主管審核！');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 });
 
 // Auto reminder actions
@@ -901,14 +945,16 @@ document.getElementById('teamTaskTbody').addEventListener('click', async (e) => 
   }
   const chaseBtn = e.target.closest('[data-send-chase]');
   if (chaseBtn) {
-    try {
-      const res = await api.sendChase(chaseBtn.dataset.sendChase);
-      if (res.bootstrap) state.bootstrap = res.bootstrap;
-      renderApp();
-      showToast(`已發送催繳通知給 ${res.notifiedCount} 位未完成同仁！`);
-    } catch (err) {
-      showToast(err.message);
-    }
+    await withBusyButton(chaseBtn, '發送中…', async () => {
+      try {
+        const res = await api.sendChase(chaseBtn.dataset.sendChase);
+        if (res.bootstrap) state.bootstrap = res.bootstrap;
+        renderApp();
+        showToast(`已發送催繳通知給 ${res.notifiedCount} 位未完成同仁！`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
   }
 });
 
@@ -929,13 +975,15 @@ document.getElementById('manageQueueList').addEventListener('click', async (e) =
     reason = prompt('請輸入退回原因（將通知同仁）：', '資料不完整，請確認後補交');
     if (reason === null) return;
   }
-  try {
-    state.bootstrap = await api.reviewSubmission(tid, uid, act, reason);
-    renderApp();
-    showToast(act === 'confirm' ? '已核准並通知同仁' : '已退回並發送重交通知');
-  } catch (err) {
-    showToast(err.message);
-  }
+  await withBusyButton(btn, '處理中…', async () => {
+    try {
+      state.bootstrap = await api.reviewSubmission(tid, uid, act, reason);
+      renderApp();
+      showToast(act === 'confirm' ? '已核准並通知同仁' : '已退回並發送重交通知');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 });
 
 document.getElementById('btnResetManageTask').addEventListener('click', () => {
@@ -945,84 +993,92 @@ document.getElementById('btnResetManageTask').addEventListener('click', () => {
   document.getElementById('mTaskDue').value = '';
 });
 
-document.getElementById('btnSaveManageTask').addEventListener('click', async () => {
+document.getElementById('btnSaveManageTask').addEventListener('click', async (e) => {
   const title = document.getElementById('mTaskTitle').value.trim();
   if (!title) return showToast('請輸入作業名稱');
-  try {
-    state.bootstrap = await api.createTask({
-      title,
-      desc: document.getElementById('mTaskDesc').value.trim(),
-      taskType: document.getElementById('mTaskType').value,
-      cycle: document.getElementById('mTaskCycle').value.trim(),
-      trackerLevel: document.getElementById('mTaskLevel').value,
-      targetGroup: document.getElementById('mTaskTargetGroup').value,
-      dueDate: fromDatetimeLocal(document.getElementById('mTaskDue').value),
-    });
-    document.getElementById('btnResetManageTask').click();
-    renderApp();
-    showToast('新作業已發布，並已自動發送通知給適用成員！');
-  } catch (err) {
-    showToast(err.message);
-  }
+  await withBusyButton(e.currentTarget, '發布中…', async () => {
+    try {
+      state.bootstrap = await api.createTask({
+        title,
+        desc: document.getElementById('mTaskDesc').value.trim(),
+        taskType: document.getElementById('mTaskType').value,
+        cycle: document.getElementById('mTaskCycle').value.trim(),
+        trackerLevel: document.getElementById('mTaskLevel').value,
+        targetGroup: document.getElementById('mTaskTargetGroup').value,
+        dueDate: fromDatetimeLocal(document.getElementById('mTaskDue').value),
+      });
+      document.getElementById('btnResetManageTask').click();
+      renderApp();
+      showToast('新作業已發布，並已自動發送通知給適用成員！');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 });
 
-document.getElementById('btnSaveManageNotice').addEventListener('click', async () => {
+document.getElementById('btnSaveManageNotice').addEventListener('click', async (e) => {
   const title = document.getElementById('mNoticeTitle').value.trim();
   if (!title) return showToast('請輸入公告標題');
-  try {
-    state.bootstrap = await api.createAnnouncement({
-      title,
-      category: document.getElementById('mNoticeCategory').value,
-      pinned: document.getElementById('mNoticePinned').checked,
-      content: document.getElementById('mNoticeContent').value.trim(),
-    });
-    document.getElementById('mNoticeTitle').value = '';
-    document.getElementById('mNoticeContent').value = '';
-    document.getElementById('mNoticePinned').checked = false;
-    renderApp();
-    showToast('公告已發布');
-  } catch (err) {
-    showToast(err.message);
-  }
+  await withBusyButton(e.currentTarget, '發布中…', async () => {
+    try {
+      state.bootstrap = await api.createAnnouncement({
+        title,
+        category: document.getElementById('mNoticeCategory').value,
+        pinned: document.getElementById('mNoticePinned').checked,
+        content: document.getElementById('mNoticeContent').value.trim(),
+      });
+      document.getElementById('mNoticeTitle').value = '';
+      document.getElementById('mNoticeContent').value = '';
+      document.getElementById('mNoticePinned').checked = false;
+      renderApp();
+      showToast('公告已發布');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 });
 
-document.getElementById('btnSaveManageLink').addEventListener('click', async () => {
+document.getElementById('btnSaveManageLink').addEventListener('click', async (e) => {
   const title = document.getElementById('mLinkTitle').value.trim();
   if (!title) return showToast('請輸入連結名稱');
-  try {
-    state.bootstrap = await api.createLink({
-      title,
-      subtitle: document.getElementById('mLinkSub').value.trim(),
-      type: document.getElementById('mLinkType').value,
-      url: document.getElementById('mLinkUrl').value.trim() || '#',
-    });
-    document.getElementById('mLinkTitle').value = '';
-    document.getElementById('mLinkSub').value = '';
-    document.getElementById('mLinkUrl').value = '';
-    renderApp();
-    showToast('常用連結已新增');
-  } catch (err) {
-    showToast(err.message);
-  }
+  await withBusyButton(e.currentTarget, '新增中…', async () => {
+    try {
+      state.bootstrap = await api.createLink({
+        title,
+        subtitle: document.getElementById('mLinkSub').value.trim(),
+        type: document.getElementById('mLinkType').value,
+        url: document.getElementById('mLinkUrl').value.trim() || '#',
+      });
+      document.getElementById('mLinkTitle').value = '';
+      document.getElementById('mLinkSub').value = '';
+      document.getElementById('mLinkUrl').value = '';
+      renderApp();
+      showToast('常用連結已新增');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 });
 
-document.getElementById('btnCreateUser').addEventListener('click', async () => {
-  try {
-    state.bootstrap = await api.createUser({
-      username: document.getElementById('uNewUsername').value.trim(),
-      displayName: document.getElementById('uNewName').value.trim(),
-      groupName: document.getElementById('uNewGroup').value.trim() || '未分組',
-      role: document.getElementById('uNewRole').value,
-      password: document.getElementById('uNewPassword').value,
-    });
-    document.getElementById('uNewUsername').value = '';
-    document.getElementById('uNewName').value = '';
-    document.getElementById('uNewPassword').value = '';
-    renderApp();
-    showToast('已建立新內網帳號！');
-  } catch (err) {
-    showToast(err.message);
-  }
+document.getElementById('btnCreateUser').addEventListener('click', async (e) => {
+  await withBusyButton(e.currentTarget, '建立中…', async () => {
+    try {
+      state.bootstrap = await api.createUser({
+        username: document.getElementById('uNewUsername').value.trim(),
+        displayName: document.getElementById('uNewName').value.trim(),
+        groupName: document.getElementById('uNewGroup').value.trim() || '未分組',
+        role: document.getElementById('uNewRole').value,
+        password: document.getElementById('uNewPassword').value,
+      });
+      document.getElementById('uNewUsername').value = '';
+      document.getElementById('uNewName').value = '';
+      document.getElementById('uNewPassword').value = '';
+      renderApp();
+      showToast('已建立新內網帳號！');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 });
 
 document.getElementById('adminUserTbody').addEventListener('click', async (e) => {
