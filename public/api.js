@@ -4,7 +4,9 @@
  * - GitHub Pages 線上體驗模式：偵測無後端時自動啟用本機模擬，供線上操作與展示
  */
 
-const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_4';
+import { DEPT_NAME, generateTechDeptRoster } from './roster.js';
+
+const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_5';
 const DEMO_SESSION_KEY = 'dt_portal_online_demo_uid_v1';
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -29,35 +31,37 @@ const uid = (p) => `${p}_${(globalThis.crypto?.randomUUID?.() || Math.random().t
 
 function createDemoSeed() {
   const now = nowTimestamp();
+  const users = generateTechDeptRoster().map((u) => ({
+    ...u,
+    demoPass: u.role === 'admin' ? 'Admin@2026' : 'Member@2026',
+    active: true,
+    notifyPopup: true,
+    notifyDesktop: true,
+    remindDays: 3,
+    createdAt: now,
+  }));
   return {
     settings: {
-      deptName: 'DT首頁',
-      subtitle: '個人化作業追蹤・自動提醒・公司內網入口',
-      updatedBy: '部門行政窗口',
-      version: '1.4.0',
+      deptName: DEPT_NAME,
+      subtitle: '技術部 6 Group・30 組｜個人化作業追蹤・自動提醒・公司內網入口',
+      updatedBy: '技術部行政窗口',
+      version: '1.5.0',
     },
-    users: [
-      { id: 'u_admin', username: 'makoto', displayName: 'Makoto（管理員）', groupName: '行政組', email: 'makoto@intranet.local', role: 'admin', demoPass: 'Admin@2026', active: true, notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: now },
-      { id: 'u_wang', username: 'wang', displayName: '王小明', groupName: '第一組', email: 'wang@intranet.local', role: 'leader', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: now },
-      { id: 'u_chen', username: 'chen', displayName: '陳大華', groupName: '第一組', email: 'chen@intranet.local', role: 'member', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: now },
-      { id: 'u_chang', username: 'chang', displayName: '張志豪', groupName: '第二組', email: 'chang@intranet.local', role: 'leader', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: now },
-      { id: 'u_lee', username: 'lee', displayName: '李俊傑', groupName: '第二組', email: 'lee@intranet.local', role: 'member', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: now },
-      { id: 'u_wu', username: 'wu', displayName: '吳佩珊', groupName: '行政組', email: 'wu@intranet.local', role: 'member', demoPass: 'Member@2026', active: true, notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: now },
-    ],
+    users,
     tasks: [
       {
         id: 't01', title: '每月工時表核對', desc: '確認加班與請假紀錄無誤後送出', taskType: 'routine', cycle: '每月',
-        trackerLevel: 'dept', targetGroup: 'all', dueDate: nowTimestamp(16), trackMissing: true, createdBy: 'u_admin', createdAt: now,
+        trackerLevel: 'dept', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(16), trackMissing: true, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
         submissions: [
           { userId: 'u_admin', status: 'confirmed', note: '已確認', rejectReason: '', submittedAt: now },
-          { userId: 'u_wang', status: 'confirmed', note: '第一組工時已核對', rejectReason: '', submittedAt: now },
+          { userId: 'u_wang', status: 'confirmed', note: '技術group 1 第1組工時已核對', rejectReason: '', submittedAt: now },
           { userId: 'u_chen', status: 'pending', note: '已完成核對，請審核', rejectReason: '', submittedAt: now },
           { userId: 'u_wu', status: 'confirmed', note: 'OK', rejectReason: '', submittedAt: now },
         ],
       },
       {
         id: 't02', title: '年底資訊安全宣導測驗', desc: '完成公司內網資安宣導測驗並保留完成編號', taskType: 'once', cycle: '單次',
-        trackerLevel: 'both', targetGroup: 'all', dueDate: nowTimestamp(-18), trackMissing: true, createdBy: 'u_admin', createdAt: now,
+        trackerLevel: 'both', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(-18), trackMissing: true, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
         submissions: [
           { userId: 'u_admin', status: 'confirmed', note: '測驗 100 分', rejectReason: '', submittedAt: now },
           { userId: 'u_wang', status: 'confirmed', note: '完成編號 #A8821', rejectReason: '', submittedAt: now },
@@ -66,7 +70,7 @@ function createDemoSeed() {
       },
       {
         id: 't03', title: '每週工作週報', desc: '於內網週報區填寫本週進度與下週重點', taskType: 'routine', cycle: '每週',
-        trackerLevel: 'team', targetGroup: 'all', dueDate: nowTimestamp(42), trackMissing: true, createdBy: 'u_wang', createdAt: now,
+        trackerLevel: 'team', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(42), trackMissing: true, createdBy: 'u_wang', createdAt: now, updatedAt: '', updatedBy: '',
         submissions: [
           { userId: 'u_admin', status: 'confirmed', note: '', rejectReason: '', submittedAt: now },
           { userId: 'u_wang', status: 'confirmed', note: '', rejectReason: '', submittedAt: now },
@@ -74,13 +78,13 @@ function createDemoSeed() {
         ],
       },
       {
-        id: 't04', title: '第二組設備校驗紀錄', desc: '確認第二組測試機台標籤與校驗日期', taskType: 'once', cycle: '單次',
-        trackerLevel: 'team', targetGroup: '第二組', dueDate: nowTimestamp(96), trackMissing: true, createdBy: 'u_chang', createdAt: now,
+        id: 't04', title: '技術group 2 第1組設備校驗紀錄', desc: '確認技術group 2 第1組測試機台標籤與校驗日期', taskType: 'once', cycle: '單次',
+        trackerLevel: 'team', targetGroup: '技術group 2', targetTeam: '第1組', dueDate: nowTimestamp(96), trackMissing: true, createdBy: 'u_chang', createdAt: now, updatedAt: '', updatedBy: '',
         submissions: [],
       },
       {
         id: 't05', title: '部門設備盤點表', desc: '核對配發筆電與資產編號', taskType: 'routine', cycle: '每季',
-        trackerLevel: 'dept', targetGroup: 'all', dueDate: nowTimestamp(168), trackMissing: false, createdBy: 'u_admin', createdAt: now,
+        trackerLevel: 'dept', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(168), trackMissing: false, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
         submissions: ['u_admin', 'u_wang', 'u_chen', 'u_chang', 'u_lee', 'u_wu'].map((id) => ({
           userId: id, status: 'confirmed', note: '', rejectReason: '', submittedAt: now,
         })),
@@ -92,13 +96,13 @@ function createDemoSeed() {
       { id: 'n03', userId: 'u_admin', type: 'review', title: '待審核通知：2 筆同仁已回報繳交', body: '陳大華（每月工時表核對）、吳佩珊（每週工作週報）已回報完成，等待核准。', taskId: 't01', isRead: false, createdAt: now },
     ],
     announcements: [
-      { id: 'a01', title: 'DT首頁內網線上版啟用說明', content: '即日起請使用個人內網帳號登入，系統將自動追蹤個人待辦作業，並在到期前自動跳出通知提醒。', category: '重要', pinned: true, author: '部門行政窗口', date: todayDate() },
-      { id: 'a02', title: '部門週會簡報格式更新', content: '自本週起統一使用新版週報公版，請各組於每週五前完成回報。', category: '例行', pinned: false, author: '部門主管', date: todayDate() },
+      { id: 'a01', title: '技術部內網線上版啟用說明', content: '即日起請使用個人內網帳號登入，系統將自動追蹤個人待辦作業，並在到期前自動跳出通知提醒。', category: '重要', pinned: true, author: '技術部行政窗口', date: todayDate(), updatedAt: '', updatedBy: '' },
+      { id: 'a02', title: '部門週會簡報格式更新', content: '自本週起統一使用新版週報公版，請各 Group 與各組於每週五前完成回報。', category: '例行', pinned: false, author: '部門主管', date: todayDate(), updatedAt: '', updatedBy: '' },
     ],
     links: [
-      { id: 'l01', title: '部門共用檔案入口', subtitle: '公司內網檔案伺服器', type: 'folder', url: '#' },
-      { id: 'l02', title: '週報簡報公版', subtitle: '最新部門公版範本', type: 'ppt', url: '#' },
-      { id: 'l03', title: '資安宣導教材與 SOP', subtitle: '內網知識庫文件', type: 'pdf', url: '#' },
+      { id: 'l01', title: '部門共用檔案入口', subtitle: '公司內網檔案伺服器', type: 'folder', url: '#', updatedAt: '', updatedBy: '' },
+      { id: 'l02', title: '週報簡報公版', subtitle: '最新部門公版範本', type: 'ppt', url: '#', updatedAt: '', updatedBy: '' },
+      { id: 'l03', title: '資安宣導教材與 SOP', subtitle: '內網知識庫文件', type: 'pdf', url: '#', updatedAt: '', updatedBy: '' },
     ],
     views: [
       { itemType: 'task', itemId: 't01', userId: 'u_admin', firstViewedAt: now, lastViewedAt: now, viewCount: 2 },
@@ -151,12 +155,16 @@ function buildDemoBootstrap(db, userId) {
   if (!rawUser) return null;
   const activeMembers = db.users.filter((u) => u.active).map(stripDemoUser);
   const activeIdSet = new Set(activeMembers.map((m) => m.id));
-  const tasks = db.tasks.map((t) => ({
-    ...t,
-    applicableUserIds: activeMembers
-      .filter((u) => t.targetGroup === 'all' || u.groupName === t.targetGroup)
-      .map((u) => u.id),
-  }));
+  const tasks = db.tasks.map((t) => {
+    const tTeam = t.targetTeam || 'all';
+    return {
+      ...t,
+      targetTeam: tTeam,
+      applicableUserIds: activeMembers
+        .filter((u) => (t.targetGroup === 'all' || u.groupName === t.targetGroup) && (tTeam === 'all' || u.teamName === tTeam))
+        .map((u) => u.id),
+    };
+  });
   const payload = {
     mode: 'demo',
     user: stripDemoUser(rawUser),
@@ -360,9 +368,10 @@ export class PortalApiClient {
     const id = uid('t');
     const now = nowTimestamp();
     const targetGroup = me.role === 'leader' ? me.groupName : (payload.targetGroup || 'all');
-    db.tasks.unshift({ ...payload, id, targetGroup, trackMissing: true, createdBy: me.id, createdAt: now, submissions: [] });
+    const targetTeam = me.role === 'leader' && me.teamName ? me.teamName : (targetGroup === 'all' ? 'all' : (payload.targetTeam || 'all'));
+    db.tasks.unshift({ ...payload, id, targetGroup, targetTeam, trackMissing: true, createdBy: me.id, createdAt: now, updatedAt: '', updatedBy: '', submissions: [] });
     for (const u of db.users) {
-      if (u.active && u.id !== me.id && (targetGroup === 'all' || u.groupName === targetGroup)) {
+      if (u.active && u.id !== me.id && (targetGroup === 'all' || u.groupName === targetGroup) && (targetTeam === 'all' || u.teamName === targetTeam)) {
         db.notifications.unshift({ id: uid('n'), userId: u.id, type: 'new_task', title: `新作業指派：${payload.title}`, body: `截止時間：${payload.dueDate || '未定'}。`, taskId: id, isRead: false, createdAt: now });
       }
     }
@@ -386,6 +395,7 @@ export class PortalApiClient {
     t.cycle = String(payload.cycle || '').trim() || (t.taskType === 'once' ? '單次' : '每月');
     t.trackerLevel = ['dept', 'team', 'both'].includes(payload.trackerLevel) ? payload.trackerLevel : t.trackerLevel;
     t.targetGroup = String(payload.targetGroup || '').trim() || 'all';
+    t.targetTeam = t.targetGroup === 'all' ? 'all' : (String(payload.targetTeam || '').trim() || 'all');
     t.dueDate = String(payload.dueDate ?? '');
     t.updatedAt = nowTimestamp();
     t.updatedBy = me.displayName;
@@ -483,7 +493,7 @@ export class PortalApiClient {
     if (db.users.some((u) => u.username === username)) throw new Error('此登入帳號已存在');
     db.users.push({
       id: uid('u'), username, displayName: payload.displayName, groupName: payload.groupName || '未分組',
-      email: '', role: payload.role || 'member', demoPass: payload.password, active: true,
+      teamName: payload.teamName || '', email: '', role: payload.role || 'member', demoPass: payload.password, active: true,
       notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: nowTimestamp(),
     });
     saveDemoDb(db);

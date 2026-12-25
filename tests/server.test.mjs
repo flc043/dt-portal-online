@@ -362,9 +362,43 @@ describe('dt-portal-online server & security suite', () => {
     assert.equal(updatedLink.updatedBy, 'Makoto（管理員）');
   });
 
+  it('seeds complete 技術部 roster with 6 groups, 5 teams each, and 6-15 members per team', async () => {
+    const admin = await loginAs('makoto', 'Admin@2026');
+    const boot = await req('/api/bootstrap', { cookie: admin.cookie });
+    assert.equal(boot.res.status, 200);
+    assert.equal(boot.json.settings.deptName, '技術部');
+
+    const techMembers = boot.json.members.filter((m) => m.groupName.startsWith('技術group '));
+    const groups = new Set(techMembers.map((m) => m.groupName));
+    assert.equal(groups.size, 6, 'Expected 6 tech groups');
+
+    for (let g = 1; g <= 6; g++) {
+      const gName = `技術group ${g}`;
+      assert(groups.has(gName), `Missing ${gName}`);
+      for (let t = 1; t <= 5; t++) {
+        const tName = `第${t}組`;
+        const teamMembers = techMembers.filter((m) => m.groupName === gName && m.teamName === tName);
+        assert(
+          teamMembers.length >= 6 && teamMembers.length <= 15,
+          `${gName} ${tName} has ${teamMembers.length} members (expected 6~15)`
+        );
+        assert(
+          teamMembers.some((m) => m.role === 'leader'),
+          `${gName} ${tName} missing team leader`
+        );
+      }
+    }
+
+    // Verify scoped task t04 applies specifically to 技術group 2 第1組 (10 members)
+    const t04 = boot.json.tasks.find((t) => t.id === 't04');
+    assert.equal(t04.targetGroup, '技術group 2');
+    assert.equal(t04.targetTeam, '第1組');
+    assert.equal(t04.applicableUserIds.length, 10);
+  });
+
   it('has clean JS syntax across all public modules', () => {
     const root = path.resolve(import.meta.dirname, '..');
-    for (const rel of ['public/api.js', 'public/app.js']) {
+    for (const rel of ['public/roster.js', 'public/api.js', 'public/app.js']) {
       const src = fs.readFileSync(path.join(root, rel), 'utf8');
       assert(!/\bvar\s+/.test(src), `${rel} uses legacy var`);
       assert(!/style\s*=\s*["']/.test(src), `${rel} emits inline style=`);

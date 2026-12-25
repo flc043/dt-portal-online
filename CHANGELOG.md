@@ -3,6 +3,13 @@
 All notable changes to `dt-portal-online` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) and [Semantic Versioning](https://semver.org/lang/zh-TW/).
 
+## [1.5.0] - 2026-12-25
+### Added
+- **技術部完整組織名單（6 個 Group・30 個組・317 人）**：
+  - 新增前後端共用名單模組 `public/roster.js`，建立「**技術部**」完整架構：`技術group 1` ～ `技術group 6`，每個 Group 底下各有 `第1組` ～ `第5組`（共 30 個組），每組編制 6～15 人不等（各組首位為團隊主管 `leader`，其餘為一般同仁 `member`，共 316 名技術部同仁＋1 名系統管理員 = 317 筆帳號）。
+  - 後端 SQLite `users` 新增 `team_name`、`tasks` 新增 `target_team` 欄位（含既有資料庫自動補欄遷移），支援精準指派至「全體技術部」、「特定 Group」或「特定 Group 的特定組別」。
+  - 管理後台新增「**技術部組織編制總覽卡片**」（可點擊任一 Group 或組別標籤立即篩選名單）與 Group／組別／關鍵字三合一篩選列；「部門／團隊總覽」與「瀏覽紀錄明細視窗」同步支援依 Group／組別快速篩選與大量名單效能保護。
+
 ## [1.4.0] - 2026-12-25
 ### Added
 - **管理員編輯已發布內容與編輯時間註記**：

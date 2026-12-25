@@ -701,6 +701,48 @@ a.link-card:hover { border-color: var(--accent); background: var(--accent-wash);
   }
 }
 
+.org-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+.org-card {
+  border: 1px solid var(--rule);
+  background: var(--sheet-alt);
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+}
+.org-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.org-team-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.org-team-pill {
+  appearance: none;
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  color: var(--ink-mid);
+  font-size: 11.5px;
+  font-family: var(--mono);
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.org-team-pill:hover,
+.org-team-pill.active {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent);
+  font-weight: 700;
+}
+
 /* Dialogs */
 dialog.portal-dialog {
   margin: auto;

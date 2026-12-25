@@ -13,9 +13,14 @@ const state = {
   myTypeFilter: 'all',
   teamLevel: 'all',
   teamGroup: 'all',
+  teamSubGroup: 'all',
   teamSearch: '',
   noticeSearch: '',
   manageViewFilter: 'all',
+  adminUserGroup: 'all',
+  adminUserTeam: 'all',
+  adminUserSearch: '',
+  auditGroupFilter: 'all',
   expandedTaskIds: new Set(),
   expandedNoticeIds: new Set(),
   submittingTaskId: null,
@@ -25,6 +30,14 @@ const state = {
   pollTimer: null,
   notifiedDesktopKeys: new Set(),
 };
+
+const orgLabel = (u) => (u?.teamName ? `${u.groupName} / ${u.teamName}` : u?.groupName || '未分組');
+const scopeLabel = (t) =>
+  !t || t.targetGroup === 'all'
+    ? '全體技術部'
+    : t.targetTeam && t.targetTeam !== 'all'
+      ? `${t.targetGroup} / ${t.targetTeam}`
+      : t.targetGroup;
 
 const esc = (s) =>
   String(s ?? '')
@@ -167,6 +180,53 @@ async function trackItemView(itemType, itemId, { silent = false } = {}) {
   }
 }
 
+function renderViewAuditBody() {
+  const ctx = state.auditContext;
+  if (!ctx) return;
+  const groupFilter = state.auditGroupFilter || 'all';
+  const filteredTargets =
+    groupFilter === 'all' ? ctx.allTargetMembers : ctx.allTargetMembers.filter((m) => m.groupName === groupFilter);
+  const summary = getItemViewSummary(ctx.itemType, ctx.itemId, filteredTargets);
+  ctx.summary = summary;
+  const pct = summary.total ? Math.round((summary.viewed.length / summary.total) * 100) : 100;
+
+  document.getElementById('btnCopyUnviewed').classList.toggle('hidden', summary.unviewed.length === 0);
+
+  const MAX_CHIPS = 60;
+  const unviewedShown = summary.unviewed.slice(0, MAX_CHIPS);
+  const unviewedRest = summary.unviewed.length - unviewedShown.length;
+
+  document.getElementById('viewAuditBody').innerHTML =
+    `<div class="mb-10">` +
+      `<div class="fw-bold">${esc(ctx.title)}</div>` +
+      `<div class="text-sm muted mt-4">已瀏覽 <strong class="mono">${summary.viewed.length}/${summary.total}</strong> 人（覆蓋率 <strong class="mono">${pct}%</strong>）</div>` +
+      `<div class="personal-bar-wrap"><progress class="prog-bar ${pct === 100 ? 'done' : pct >= 50 ? '' : 'warn'}" max="100" value="${pct}"></progress></div>` +
+    `</div>` +
+    `<div class="view-audit-section">` +
+      `<div class="text-sm fw-bold text-red">尚未瀏覽（${summary.unviewed.length} 人）</div>` +
+      (summary.unviewed.length
+        ? `<div class="chip-wrap">${unviewedShown.map((m) => `<span class="chip missing">${esc(m.displayName)} <span class="text-xs muted">${esc(orgLabel(m))}</span></span>`).join('')}</div>` +
+          (unviewedRest > 0
+            ? `<div class="text-xs muted mt-6">…另有 ${unviewedRest} 人未展開，請使用上方「依 Group 篩選」檢視特定 Group，或點下方「複製未瀏覽名單」。</div>`
+            : '')
+        : '<div class="text-sm text-green mt-4">太棒了，所有適用成員均已點擊瀏覽過此項目！</div>') +
+    `</div>` +
+    `<div class="view-audit-section">` +
+      `<div class="text-sm fw-bold text-green">已點擊瀏覽（${summary.viewed.length} 人）</div>` +
+      (summary.viewed.length
+        ? `<div class="view-log-list">${summary.viewed
+            .map(
+              ({ member: m, view: v }) =>
+                `<div class="view-log-row">` +
+                  `<div><strong>${esc(m.displayName)}</strong> <span class="text-xs muted">${esc(orgLabel(m))}</span></div>` +
+                  `<div class="text-xs muted mono">最近 ${esc(v.lastViewedAt)} · 共 ${v.viewCount} 次${v.viewCount > 1 ? `（首次 ${esc(v.firstViewedAt)}）` : ''}</div>` +
+                `</div>`
+            )
+            .join('')}</div>`
+        : '<div class="text-sm muted mt-4">目前尚無人點擊瀏覽紀錄。</div>') +
+    `</div>`;
+}
+
 function openViewAuditModal(itemType, itemId) {
   if (!state.bootstrap) return;
   const { members, tasks, announcements, links } = state.bootstrap;
@@ -191,40 +251,15 @@ function openViewAuditModal(itemType, itemId) {
     return;
   }
 
-  const summary = getItemViewSummary(itemType, itemId, targetMembers);
-  const pct = summary.total ? Math.round((summary.viewed.length / summary.total) * 100) : 100;
-  state.auditContext = { itemType, itemId, title, summary };
+  state.auditGroupFilter = 'all';
+  const groupSel = document.getElementById('viewAuditGroupFilter');
+  const groups = [...new Set(targetMembers.map((m) => m.groupName).filter(Boolean))];
+  groupSel.innerHTML = '<option value="all">全部 Group</option>' + groups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('');
+  groupSel.value = 'all';
 
+  state.auditContext = { itemType, itemId, title, allTargetMembers: targetMembers, summary: null };
   document.getElementById('viewAuditTitle').textContent = `瀏覽紀錄明細（${itemTypeLabel(itemType)}）`;
-  document.getElementById('btnCopyUnviewed').classList.toggle('hidden', summary.unviewed.length === 0);
-
-  document.getElementById('viewAuditBody').innerHTML =
-    `<div class="mb-10">` +
-      `<div class="fw-bold">${esc(title)}</div>` +
-      `<div class="text-sm muted mt-4">已瀏覽 <strong class="mono">${summary.viewed.length}/${summary.total}</strong> 人（覆蓋率 <strong class="mono">${pct}%</strong>）</div>` +
-      `<div class="personal-bar-wrap"><progress class="prog-bar ${pct === 100 ? 'done' : pct >= 50 ? '' : 'warn'}" max="100" value="${pct}"></progress></div>` +
-    `</div>` +
-    `<div class="view-audit-section">` +
-      `<div class="text-sm fw-bold text-red">尚未瀏覽（${summary.unviewed.length} 人）</div>` +
-      (summary.unviewed.length
-        ? `<div class="chip-wrap">${summary.unviewed.map((m) => `<span class="chip missing">${esc(m.displayName)} <span class="text-xs muted">${esc(m.groupName)}</span></span>`).join('')}</div>`
-        : '<div class="text-sm text-green mt-4">太棒了，所有適用成員均已點擊瀏覽過此項目！</div>') +
-    `</div>` +
-    `<div class="view-audit-section">` +
-      `<div class="text-sm fw-bold text-green">已點擊瀏覽（${summary.viewed.length} 人）</div>` +
-      (summary.viewed.length
-        ? `<div class="view-log-list">${summary.viewed
-            .map(
-              ({ member: m, view: v }) =>
-                `<div class="view-log-row">` +
-                  `<div><strong>${esc(m.displayName)}</strong> <span class="text-xs muted">${esc(m.groupName)}</span></div>` +
-                  `<div class="text-xs muted mono">最近 ${esc(v.lastViewedAt)} · 共 ${v.viewCount} 次${v.viewCount > 1 ? `（首次 ${esc(v.firstViewedAt)}）` : ''}</div>` +
-                `</div>`
-            )
-            .join('')}</div>`
-        : '<div class="text-sm muted mt-4">目前尚無人點擊瀏覽紀錄。</div>') +
-    `</div>`;
-
+  renderViewAuditBody();
   viewAuditDialog.showModal();
 }
 
@@ -247,7 +282,7 @@ async function openTaskDetailModal(taskId) {
   document.getElementById('taskDetailBody').innerHTML =
     `<div class="flex-row-sm mb-8">${typeBadge(task)}${levelBadge(task.trackerLevel)}<span class="tag tag-green">已記錄瀏覽（共 ${viewSum.myView?.viewCount || 1} 次）</span>${editedBadge(task)}</div>` +
     `<div class="text-sm mb-8"><strong>說明：</strong>${esc(task.desc || '無額外說明')}</div>` +
-    `<div class="text-sm mb-8"><strong>適用對象：</strong>${task.targetGroup === 'all' ? '全體成員' : esc(task.targetGroup)}</div>` +
+    `<div class="text-sm mb-8"><strong>適用對象：</strong>${esc(scopeLabel(task))}</div>` +
     `<div class="text-sm mb-8"><strong>截止時間：</strong><span class="mono">${esc(task.dueDate || '未定')}</span>（<span class="fw-bold ${urg.cls === 'red' ? 'text-red' : urg.cls === 'amber' ? 'text-amber' : ''}">${esc(urg.label)}</span>）</div>` +
     `<div class="text-sm muted">目前全組瀏覽進度：<strong class="mono">${viewSum.viewed.length}/${viewSum.total}</strong> 人已點閱。</div>` +
     (myStatus === 'rejected' && mySub?.rejectReason
@@ -286,13 +321,20 @@ function openEditContentModal(itemType, itemId) {
     if (item.targetGroup && item.targetGroup !== 'all' && !groups.includes(item.targetGroup)) {
       groups.push(item.targetGroup);
     }
+    const teams = [...new Set(members.map((m) => m.teamName).filter(Boolean))];
+    if (item.targetTeam && item.targetTeam !== 'all' && !teams.includes(item.targetTeam)) {
+      teams.push(item.targetTeam);
+    }
     const gSel = document.getElementById('eTaskGroup');
-    gSel.innerHTML = `<option value="all">全體成員</option>${groups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('')}`;
+    gSel.innerHTML = `<option value="all">全體技術部</option>${groups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('')}`;
+    const tSel = document.getElementById('eTaskTeam');
+    tSel.innerHTML = `<option value="all">全部組別</option>${teams.map((tm) => `<option value="${esc(tm)}">${esc(tm)}</option>`).join('')}`;
     document.getElementById('eTaskTitle').value = item.title || '';
     document.getElementById('eTaskType').value = item.taskType === 'once' ? 'once' : 'routine';
     document.getElementById('eTaskCycle').value = item.cycle || '';
     document.getElementById('eTaskLevel').value = item.trackerLevel || 'dept';
     gSel.value = item.targetGroup || 'all';
+    tSel.value = item.targetTeam || 'all';
     document.getElementById('eTaskDue').value = toDatetimeLocal(item.dueDate);
     document.getElementById('eTaskDesc').value = item.desc || '';
     taskBox.classList.remove('hidden');
@@ -524,7 +566,7 @@ function renderApp() {
 
   document.getElementById('userPill').innerHTML =
     `<strong>${esc(user.displayName)}</strong>` +
-    `<span class="user-group-label text-xs muted">${esc(user.groupName)}</span>` +
+    `<span class="user-group-label text-xs muted">${esc(orgLabel(user))}</span>` +
     `<span class="tag ${user.role === 'admin' ? 'tag-dept' : user.role === 'leader' ? 'tag-team' : 'tag-slate'}">${roleLabel(user.role)}</span>`;
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
@@ -535,18 +577,36 @@ function renderApp() {
   document.getElementById('tab-manage').classList.toggle('hidden', !isManager);
   document.getElementById('adminUsersSection').classList.toggle('hidden', user.role !== 'admin');
 
-  // Populate group selects
+  // Populate Group & Team selects
   const groups = [...new Set(members.map((m) => m.groupName || '未分組'))];
+  const teams = [...new Set(members.map((m) => m.teamName).filter(Boolean))];
+
   const tgSel = document.getElementById('teamGroupFilter');
-  const prevTg = tgSel.value || 'all';
-  tgSel.innerHTML = '<option value="all">全部組別</option>' + groups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('');
+  const prevTg = state.teamGroup || tgSel.value || 'all';
+  tgSel.innerHTML = '<option value="all">全部 Group</option>' + groups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('');
   tgSel.value = groups.includes(prevTg) ? prevTg : 'all';
+  state.teamGroup = tgSel.value;
+
+  const tsgSel = document.getElementById('teamSubGroupFilter');
+  const prevTsg = state.teamSubGroup || tsgSel.value || 'all';
+  tsgSel.innerHTML = '<option value="all">全部組別</option>' + teams.map((tm) => `<option value="${esc(tm)}">${esc(tm)}</option>`).join('');
+  tsgSel.value = teams.includes(prevTsg) ? prevTsg : 'all';
+  state.teamSubGroup = tsgSel.value;
 
   const mtgSel = document.getElementById('mTaskTargetGroup');
+  const mttSel = document.getElementById('mTaskTargetTeam');
   if (user.role === 'leader') {
-    mtgSel.innerHTML = `<option value="${esc(user.groupName)}">${esc(user.groupName)}（所屬組別）</option>`;
+    mtgSel.innerHTML = `<option value="${esc(user.groupName)}">${esc(user.groupName)}（所屬 Group）</option>`;
+    mttSel.innerHTML = user.teamName
+      ? `<option value="${esc(user.teamName)}">${esc(user.teamName)}（所屬組別）</option>`
+      : '<option value="all">全部組別</option>';
   } else {
-    mtgSel.innerHTML = '<option value="all">全體成員</option>' + groups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('');
+    const prevMtg = mtgSel.value || 'all';
+    mtgSel.innerHTML = '<option value="all">全體技術部</option>' + groups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('');
+    if (groups.includes(prevMtg)) mtgSel.value = prevMtg;
+    const prevMtt = mttSel.value || 'all';
+    mttSel.innerHTML = '<option value="all">全部組別</option>' + teams.map((tm) => `<option value="${esc(tm)}">${esc(tm)}</option>`).join('');
+    if (teams.includes(prevMtt)) mttSel.value = prevMtt;
   }
 
   renderMyTab(unreadCount);
@@ -580,7 +640,7 @@ function renderMyTab(unreadCount) {
   }
 
   const pct = myItems.length ? Math.round((confirmedCnt / myItems.length) * 100) : 100;
-  document.getElementById('myGroupTag').textContent = user.groupName;
+  document.getElementById('myGroupTag').textContent = orgLabel(user);
   document.getElementById('myStatMissing').textContent = String(missingCnt);
   document.getElementById('myStatUrgentNote').textContent = `逾期 ${overdueCnt} · 24h急件 ${soon24Cnt}`;
   document.getElementById('myStatPending').textContent = String(pendingCnt);
@@ -648,7 +708,7 @@ function renderMyTab(unreadCount) {
           `<div class="flex-1">` +
             `<div class="flex-row-sm mb-4">` +
               `${typeBadge(t)}${levelBadge(t.trackerLevel)}${statusBadge}${myViewBadge}` +
-              (t.targetGroup !== 'all' ? `<span class="tag tag-slate">${esc(t.targetGroup)}專屬</span>` : '') +
+              (t.targetGroup !== 'all' ? `<span class="tag tag-slate">${esc(scopeLabel(t))}專屬</span>` : '') +
               `${editedBadge(t)}` +
             `</div>` +
             `<button class="task-title-btn" data-view-task="${esc(t.id)}" type="button">${esc(t.title)}</button>` +
@@ -687,7 +747,12 @@ function renderTeamTab(isManager) {
 
     const scopeMembers = t.applicableUserIds
       .map((id) => memberMap.get(id))
-      .filter((m) => m && (state.teamGroup === 'all' || m.groupName === state.teamGroup));
+      .filter(
+        (m) =>
+          m &&
+          (state.teamGroup === 'all' || m.groupName === state.teamGroup) &&
+          (state.teamSubGroup === 'all' || m.teamName === state.teamSubGroup)
+      );
 
     const subMap = new Map(t.submissions.map((s) => [s.userId, s]));
     const confirmed = [];
@@ -701,7 +766,7 @@ function renderTeamTab(isManager) {
     }
 
     if (q) {
-      const hay = `${t.title} ${t.desc} ${scopeMembers.map((m) => m.displayName).join(' ')}`.toLowerCase();
+      const hay = `${t.title} ${t.desc} ${scopeMembers.map((m) => `${m.displayName} ${m.groupName} ${m.teamName}`).join(' ')}`.toLowerCase();
       if (!hay.includes(q)) continue;
     }
 
@@ -724,7 +789,7 @@ function renderTeamTab(isManager) {
 
     rows.push(
       `<tr>` +
-        `<td data-label="類型／對象"><div class="td-content">${typeBadge(t)}<div class="text-xs muted mt-4">${t.targetGroup === 'all' ? '全體' : esc(t.targetGroup)}</div></div></td>` +
+        `<td data-label="類型／對象"><div class="td-content">${typeBadge(t)}<div class="text-xs muted mt-4">${esc(scopeLabel(t))}</div></div></td>` +
         `<td data-label="追蹤層級"><div class="td-content">${levelBadge(t.trackerLevel)}</div></td>` +
         `<td data-label="作業名稱"><div class="td-content"><button class="task-title-btn" data-view-task="${esc(t.id)}" type="button">${esc(t.title)}</button><div class="text-xs muted">${esc(t.desc)}</div>${t.updatedAt ? `<div class="mt-4">${editedBadge(t)}</div>` : ''}</div></td>` +
         `<td data-label="截止時間"><div class="td-content"><div class="mono text-sm">${esc(t.dueDate || '未定')}</div><div class="text-xs fw-bold ${urg.cls === 'red' ? 'text-red' : urg.cls === 'amber' ? 'text-amber' : ''}">${esc(urg.label)}</div></div></td>` +
@@ -742,13 +807,17 @@ function renderTeamTab(isManager) {
     );
 
     if (isExp && inc) {
+      const MAX_CHIPS = 60;
+      const missingShown = missing.slice(0, MAX_CHIPS);
+      const missingRest = missing.length - missingShown.length;
       rows.push(
         `<tr class="row-expand"><td colspan="6">` +
           (missing.length
-            ? `<div class="text-sm fw-bold text-red">未繳交（${missing.length} 人）：</div><div class="chip-wrap">${missing.map((m) => `<span class="chip missing">${esc(m.displayName)} <span class="text-xs muted">${esc(m.groupName)}</span></span>`).join('')}</div>`
+            ? `<div class="text-sm fw-bold text-red">未繳交（${missing.length} 人）：</div><div class="chip-wrap">${missingShown.map((m) => `<span class="chip missing">${esc(m.displayName)} <span class="text-xs muted">${esc(orgLabel(m))}</span></span>`).join('')}</div>` +
+              (missingRest > 0 ? `<div class="text-xs muted mt-6">…另有 ${missingRest} 人未展開，請使用上方「Group／組別」篩選縮小範圍。</div>` : '')
             : '') +
           (pending.length
-            ? `<div class="text-sm fw-bold text-amber mt-8">待審核（${pending.length} 人）：</div><div class="chip-wrap">${pending.map((m) => `<span class="chip pending">${esc(m.displayName)} <span class="text-xs muted">${esc(m.groupName)}</span></span>`).join('')}</div>`
+            ? `<div class="text-sm fw-bold text-amber mt-8">待審核（${pending.length} 人）：</div><div class="chip-wrap">${pending.map((m) => `<span class="chip pending">${esc(m.displayName)} <span class="text-xs muted">${esc(orgLabel(m))}</span></span>`).join('')}</div>`
             : '') +
         `</td></tr>`
       );
@@ -914,21 +983,81 @@ function renderManageTab() {
     coverageRows.join('') || '<tr><td colspan="5"><div class="empty-state">目前沒有可追蹤的清單項目。</div></td></tr>';
 
   if (user.role === 'admin' && Array.isArray(allUsers)) {
-    document.getElementById('adminUserTbody').innerHTML = allUsers
-      .map(
-        (u) =>
-          `<tr>` +
-            `<td class="mono">${esc(u.username)}</td>` +
-            `<td><strong>${esc(u.displayName)}</strong></td>` +
-            `<td>${esc(u.groupName)}</td>` +
-            `<td>${roleLabel(u.role)}</td>` +
-            `<td><span class="tag ${u.active ? 'tag-green' : 'tag-slate'}">${u.active ? '啟用中' : '已停用'}</span></td>` +
-            `<td>` +
-              `<button class="btn btn-xs ${u.active ? 'btn-danger' : 'btn-green'}" data-toggle-user="${esc(u.id)}" data-next-active="${u.active ? '0' : '1'}" type="button">${u.active ? '停用' : '啟用'}</button>` +
-            `</td>` +
-          `</tr>`
-      )
+    const groupMap = new Map();
+    for (const u of allUsers) {
+      const g = u.groupName || '未分組';
+      if (!groupMap.has(g)) groupMap.set(g, new Map());
+      const tm = u.teamName || '未分組';
+      groupMap.get(g).set(tm, (groupMap.get(g).get(tm) || 0) + 1);
+    }
+
+    const techGroups = [...groupMap.keys()].filter((g) => g.startsWith('技術group'));
+    const totalTeams = techGroups.reduce((acc, g) => acc + groupMap.get(g).size, 0);
+    const totalActive = allUsers.filter((u) => u.active).length;
+    document.getElementById('orgRosterSummaryText').textContent =
+      `技術部共 ${techGroups.length} 個 Group、${totalTeams} 個組，合計 ${allUsers.length} 筆帳號（啟用中 ${totalActive} 人）｜點擊下方組別標籤可快速篩選名單`;
+
+    document.getElementById('orgRosterGrid').innerHTML = [...groupMap.entries()]
+      .map(([gName, teamCounts]) => {
+        const gTotal = [...teamCounts.values()].reduce((a, b) => a + b, 0);
+        const pills = [...teamCounts.entries()]
+          .map(([tName, cnt]) => {
+            const isAct = state.adminUserGroup === gName && state.adminUserTeam === tName;
+            return `<button class="org-team-pill ${isAct ? 'active' : ''}" data-pick-org-group="${esc(gName)}" data-pick-org-team="${esc(tName)}" type="button">${esc(tName)} ${cnt}人</button>`;
+          })
+          .join('');
+        return (
+          `<div class="org-card">` +
+            `<div class="org-card-head">` +
+              `<strong class="text-sm">${esc(gName)}</strong>` +
+              `<button class="org-team-pill ${state.adminUserGroup === gName && state.adminUserTeam === 'all' ? 'active' : ''}" data-pick-org-group="${esc(gName)}" data-pick-org-team="all" type="button">共 ${gTotal} 人</button>` +
+            `</div>` +
+            `<div class="org-team-pills">${pills}</div>` +
+          `</div>`
+        );
+      })
       .join('');
+
+    const allGroupNames = [...groupMap.keys()];
+    const allTeamNames = [...new Set(allUsers.map((u) => u.teamName).filter(Boolean))];
+    const ugSel = document.getElementById('adminUserGroupFilter');
+    ugSel.innerHTML = '<option value="all">全部 Group</option>' + allGroupNames.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('');
+    ugSel.value = allGroupNames.includes(state.adminUserGroup) ? state.adminUserGroup : 'all';
+
+    const utSel = document.getElementById('adminUserTeamFilter');
+    utSel.innerHTML = '<option value="all">全部組別</option>' + allTeamNames.map((tm) => `<option value="${esc(tm)}">${esc(tm)}</option>`).join('');
+    utSel.value = allTeamNames.includes(state.adminUserTeam) ? state.adminUserTeam : 'all';
+
+    const uq = state.adminUserSearch.trim().toLowerCase();
+    const filteredUsers = allUsers.filter((u) => {
+      if (state.adminUserGroup !== 'all' && u.groupName !== state.adminUserGroup) return false;
+      if (state.adminUserTeam !== 'all' && (u.teamName || '') !== state.adminUserTeam) return false;
+      if (uq) {
+        const hay = `${u.username} ${u.displayName} ${u.groupName} ${u.teamName || ''}`.toLowerCase();
+        if (!hay.includes(uq)) return false;
+      }
+      return true;
+    });
+
+    document.getElementById('adminUserCountHint').textContent = `顯示 ${filteredUsers.length} / ${allUsers.length} 人`;
+    document.getElementById('adminUserTbody').innerHTML = filteredUsers.length
+      ? filteredUsers
+          .map(
+            (u) =>
+              `<tr>` +
+                `<td class="mono">${esc(u.username)}</td>` +
+                `<td><strong>${esc(u.displayName)}</strong></td>` +
+                `<td>${esc(u.groupName)}</td>` +
+                `<td>${esc(u.teamName || '-')}</td>` +
+                `<td>${roleLabel(u.role)}</td>` +
+                `<td><span class="tag ${u.active ? 'tag-green' : 'tag-slate'}">${u.active ? '啟用中' : '已停用'}</span></td>` +
+                `<td>` +
+                  `<button class="btn btn-xs ${u.active ? 'btn-danger' : 'btn-green'}" data-toggle-user="${esc(u.id)}" data-next-active="${u.active ? '0' : '1'}" type="button">${u.active ? '停用' : '啟用'}</button>` +
+                `</td>` +
+              `</tr>`
+          )
+          .join('')
+      : '<tr><td colspan="7"><div class="empty-state">目前篩選條件下沒有符合的帳號。</div></td></tr>';
   }
 }
 
@@ -1325,6 +1454,7 @@ document.getElementById('btnSaveManageTask').addEventListener('click', async (e)
         cycle: document.getElementById('mTaskCycle').value.trim(),
         trackerLevel: document.getElementById('mTaskLevel').value,
         targetGroup: document.getElementById('mTaskTargetGroup').value,
+        targetTeam: document.getElementById('mTaskTargetTeam').value,
         dueDate: fromDatetimeLocal(document.getElementById('mTaskDue').value),
       });
       document.getElementById('btnResetManageTask').click();
@@ -1387,11 +1517,13 @@ document.getElementById('btnCreateUser').addEventListener('click', async (e) => 
         username: document.getElementById('uNewUsername').value.trim(),
         displayName: document.getElementById('uNewName').value.trim(),
         groupName: document.getElementById('uNewGroup').value.trim() || '未分組',
+        teamName: document.getElementById('uNewTeam').value.trim(),
         role: document.getElementById('uNewRole').value,
         password: document.getElementById('uNewPassword').value,
       });
       document.getElementById('uNewUsername').value = '';
       document.getElementById('uNewName').value = '';
+      document.getElementById('uNewTeam').value = '';
       document.getElementById('uNewPassword').value = '';
       renderApp();
       showToast('已建立新內網帳號！');
@@ -1399,6 +1531,46 @@ document.getElementById('btnCreateUser').addEventListener('click', async (e) => 
       showToast(err.message);
     }
   });
+});
+
+document.getElementById('teamSubGroupFilter').addEventListener('change', (e) => {
+  state.teamSubGroup = e.target.value;
+  if (state.bootstrap) renderTeamTab(state.bootstrap.user.role !== 'member');
+});
+
+document.getElementById('adminUserGroupFilter').addEventListener('change', (e) => {
+  state.adminUserGroup = e.target.value;
+  if (state.bootstrap) renderManageTab();
+});
+
+document.getElementById('adminUserTeamFilter').addEventListener('change', (e) => {
+  state.adminUserTeam = e.target.value;
+  if (state.bootstrap) renderManageTab();
+});
+
+document.getElementById('adminUserSearch').addEventListener('input', (e) => {
+  state.adminUserSearch = e.target.value;
+  if (state.bootstrap) renderManageTab();
+});
+
+document.getElementById('orgRosterGrid').addEventListener('click', (e) => {
+  const pill = e.target.closest('[data-pick-org-group]');
+  if (!pill) return;
+  const g = pill.dataset.pickOrgGroup;
+  const tm = pill.dataset.pickOrgTeam;
+  if (state.adminUserGroup === g && state.adminUserTeam === tm) {
+    state.adminUserGroup = 'all';
+    state.adminUserTeam = 'all';
+  } else {
+    state.adminUserGroup = g;
+    state.adminUserTeam = tm;
+  }
+  if (state.bootstrap) renderManageTab();
+});
+
+document.getElementById('viewAuditGroupFilter').addEventListener('change', (e) => {
+  state.auditGroupFilter = e.target.value;
+  renderViewAuditBody();
 });
 
 document.getElementById('adminUserTbody').addEventListener('click', async (e) => {
@@ -1487,7 +1659,7 @@ document.getElementById('btnViewAuditOk').addEventListener('click', () => viewAu
 document.getElementById('btnCopyUnviewed').addEventListener('click', async () => {
   const ctx = state.auditContext;
   if (!ctx || !ctx.summary.unviewed.length) return;
-  const names = ctx.summary.unviewed.map((m) => `${m.displayName}（${m.groupName}）`).join('、');
+  const names = ctx.summary.unviewed.map((m) => `${m.displayName}（${orgLabel(m)}）`).join('、');
   const text = `【尚未瀏覽名單】${itemTypeLabel(ctx.itemType)}「${ctx.title}」\n尚未點閱（${ctx.summary.unviewed.length} 人）：${names}`;
   try {
     await navigator.clipboard.writeText(text);
@@ -1517,6 +1689,7 @@ document.getElementById('editContentForm').addEventListener('submit', async (e) 
           cycle: document.getElementById('eTaskCycle').value.trim() || (taskType === 'once' ? '單次' : '每月'),
           trackerLevel: document.getElementById('eTaskLevel').value,
           targetGroup: document.getElementById('eTaskGroup').value,
+          targetTeam: document.getElementById('eTaskTeam').value,
           dueDate: fromDatetimeLocal(document.getElementById('eTaskDue').value),
           desc: document.getElementById('eTaskDesc').value.trim(),
         });
