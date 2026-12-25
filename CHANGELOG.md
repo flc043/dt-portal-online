@@ -3,6 +3,10 @@
 All notable changes to `dt-portal-online` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) and [Semantic Versioning](https://semver.org/lang/zh-TW/).
 
+## [1.5.1] - 2026-12-25
+### Changed
+- 依實際部門規模調整「技術部」總人數為 **120 人**（6 個 Group × 5 個組 = 30 組，每組 3～5 人不等，各 Group 19～21 人，合計 119 名技術同仁＋1 名系統管理員 = 120 人）。
+
 ## [1.5.0] - 2026-12-25
 ### Added
 - **技術部完整組織名單（6 個 Group・30 個組・317 人）**：

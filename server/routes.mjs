@@ -265,7 +265,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const method = req.method.toUpperCase();
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.5.0' });
+    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.5.1' });
   }
 
   // Login (no prior session required)

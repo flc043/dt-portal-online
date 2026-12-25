@@ -6,7 +6,7 @@
 
 import { DEPT_NAME, generateTechDeptRoster } from './roster.js';
 
-const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_5';
+const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_5_1';
 const DEMO_SESSION_KEY = 'dt_portal_online_demo_uid_v1';
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -45,7 +45,7 @@ function createDemoSeed() {
       deptName: DEPT_NAME,
       subtitle: '技術部 6 Group・30 組｜個人化作業追蹤・自動提醒・公司內網入口',
       updatedBy: '技術部行政窗口',
-      version: '1.5.0',
+      version: '1.5.1',
     },
     users,
     tasks: [

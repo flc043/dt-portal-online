@@ -362,13 +362,19 @@ describe('dt-portal-online server & security suite', () => {
     assert.equal(updatedLink.updatedBy, 'Makoto（管理員）');
   });
 
-  it('seeds complete 技術部 roster with 6 groups, 5 teams each, and 6-15 members per team', async () => {
+  it('seeds complete 技術部 roster with 6 groups, 5 teams each, totaling 120 members', async () => {
     const admin = await loginAs('makoto', 'Admin@2026');
     const boot = await req('/api/bootstrap', { cookie: admin.cookie });
     assert.equal(boot.res.status, 200);
     assert.equal(boot.json.settings.deptName, '技術部');
+    assert.equal(
+      boot.json.members.filter((m) => m.username !== 'lin_test').length,
+      120,
+      'Expected seeded department headcount of 120'
+    );
 
     const techMembers = boot.json.members.filter((m) => m.groupName.startsWith('技術group '));
+    assert.equal(techMembers.length, 119, 'Expected 119 tech members across 6 groups');
     const groups = new Set(techMembers.map((m) => m.groupName));
     assert.equal(groups.size, 6, 'Expected 6 tech groups');
 
@@ -379,8 +385,8 @@ describe('dt-portal-online server & security suite', () => {
         const tName = `第${t}組`;
         const teamMembers = techMembers.filter((m) => m.groupName === gName && m.teamName === tName);
         assert(
-          teamMembers.length >= 6 && teamMembers.length <= 15,
-          `${gName} ${tName} has ${teamMembers.length} members (expected 6~15)`
+          teamMembers.length >= 3 && teamMembers.length <= 5,
+          `${gName} ${tName} has ${teamMembers.length} members (expected 3~5)`
         );
         assert(
           teamMembers.some((m) => m.role === 'leader'),
@@ -389,11 +395,11 @@ describe('dt-portal-online server & security suite', () => {
       }
     }
 
-    // Verify scoped task t04 applies specifically to 技術group 2 第1組 (10 members)
+    // Verify scoped task t04 applies specifically to 技術group 2 第1組 (4 members)
     const t04 = boot.json.tasks.find((t) => t.id === 't04');
     assert.equal(t04.targetGroup, '技術group 2');
     assert.equal(t04.targetTeam, '第1組');
-    assert.equal(t04.applicableUserIds.length, 10);
+    assert.equal(t04.applicableUserIds.length, 4);
   });
 
   it('has clean JS syntax across all public modules', () => {
