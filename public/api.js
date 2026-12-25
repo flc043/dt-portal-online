@@ -4,7 +4,7 @@
  * - GitHub Pages 線上體驗模式：偵測無後端時自動啟用本機模擬，供線上操作與展示
  */
 
-const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_3';
+const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_4';
 const DEMO_SESSION_KEY = 'dt_portal_online_demo_uid_v1';
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -34,7 +34,7 @@ function createDemoSeed() {
       deptName: 'DT首頁',
       subtitle: '個人化作業追蹤・自動提醒・公司內網入口',
       updatedBy: '部門行政窗口',
-      version: '1.3.0',
+      version: '1.4.0',
     },
     users: [
       { id: 'u_admin', username: 'makoto', displayName: 'Makoto（管理員）', groupName: '行政組', email: 'makoto@intranet.local', role: 'admin', demoPass: 'Admin@2026', active: true, notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: now },
@@ -370,6 +370,29 @@ export class PortalApiClient {
     return buildDemoBootstrap(db, me.id);
   }
 
+  async updateTask(taskId, payload) {
+    if (this.mode === 'server') {
+      const res = await this.serverFetch(`/api/tasks/${encodeURIComponent(taskId)}`, { method: 'PATCH', body: payload });
+      return res.bootstrap;
+    }
+    const db = loadDemoDb();
+    const me = db.users.find((u) => u.id === sessionStorage.getItem(DEMO_SESSION_KEY));
+    if (!me || me.role !== 'admin') throw new Error('僅限系統管理員編輯已發布內容');
+    const t = db.tasks.find((x) => x.id === taskId);
+    if (!t) throw new Error('找不到該作業項目');
+    t.title = String(payload.title || '').trim() || t.title;
+    t.desc = String(payload.desc ?? '');
+    t.taskType = payload.taskType === 'once' ? 'once' : 'routine';
+    t.cycle = String(payload.cycle || '').trim() || (t.taskType === 'once' ? '單次' : '每月');
+    t.trackerLevel = ['dept', 'team', 'both'].includes(payload.trackerLevel) ? payload.trackerLevel : t.trackerLevel;
+    t.targetGroup = String(payload.targetGroup || '').trim() || 'all';
+    t.dueDate = String(payload.dueDate ?? '');
+    t.updatedAt = nowTimestamp();
+    t.updatedBy = me.displayName;
+    saveDemoDb(db);
+    return buildDemoBootstrap(db, me.id);
+  }
+
   async deleteTask(taskId) {
     if (this.mode === 'server') {
       const res = await this.serverFetch(`/api/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' });
@@ -388,7 +411,27 @@ export class PortalApiClient {
     }
     const db = loadDemoDb();
     const me = db.users.find((u) => u.id === sessionStorage.getItem(DEMO_SESSION_KEY));
-    db.announcements.unshift({ id: uid('a'), ...payload, author: me?.displayName || '管理員', date: todayDate() });
+    db.announcements.unshift({ id: uid('a'), ...payload, author: me?.displayName || '管理員', date: todayDate(), updatedAt: '', updatedBy: '' });
+    saveDemoDb(db);
+    return buildDemoBootstrap(db, me.id);
+  }
+
+  async updateAnnouncement(id, payload) {
+    if (this.mode === 'server') {
+      const res = await this.serverFetch(`/api/announcements/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload });
+      return res.bootstrap;
+    }
+    const db = loadDemoDb();
+    const me = db.users.find((u) => u.id === sessionStorage.getItem(DEMO_SESSION_KEY));
+    if (!me || me.role !== 'admin') throw new Error('僅限系統管理員編輯已發布內容');
+    const a = db.announcements.find((x) => x.id === id);
+    if (!a) throw new Error('找不到該公告項目');
+    a.title = String(payload.title || '').trim() || a.title;
+    a.content = String(payload.content ?? '');
+    a.category = ['重要', '行政', '例行'].includes(payload.category) ? payload.category : a.category;
+    a.pinned = Boolean(payload.pinned);
+    a.updatedAt = nowTimestamp();
+    a.updatedBy = me.displayName;
     saveDemoDb(db);
     return buildDemoBootstrap(db, me.id);
   }
@@ -401,9 +444,31 @@ export class PortalApiClient {
       return res.bootstrap;
     }
     const db = loadDemoDb();
-    db.links.push({ id: uid('l'), ...payload, url: valid });
+    db.links.push({ id: uid('l'), ...payload, url: valid, updatedAt: '', updatedBy: '' });
     saveDemoDb(db);
     return buildDemoBootstrap(db, sessionStorage.getItem(DEMO_SESSION_KEY));
+  }
+
+  async updateLink(id, payload) {
+    const valid = sanitizeUrl(payload.url || '#');
+    if (valid === null) throw new Error('網址格式不安全或不受支援');
+    if (this.mode === 'server') {
+      const res = await this.serverFetch(`/api/links/${encodeURIComponent(id)}`, { method: 'PATCH', body: { ...payload, url: valid } });
+      return res.bootstrap;
+    }
+    const db = loadDemoDb();
+    const me = db.users.find((u) => u.id === sessionStorage.getItem(DEMO_SESSION_KEY));
+    if (!me || me.role !== 'admin') throw new Error('僅限系統管理員編輯已發布內容');
+    const l = db.links.find((x) => x.id === id);
+    if (!l) throw new Error('找不到該連結項目');
+    l.title = String(payload.title || '').trim() || l.title;
+    l.subtitle = String(payload.subtitle ?? '');
+    l.type = ['folder', 'ppt', 'xls', 'doc', 'pdf', 'web'].includes(payload.type) ? payload.type : l.type;
+    l.url = valid;
+    l.updatedAt = nowTimestamp();
+    l.updatedBy = me.displayName;
+    saveDemoDb(db);
+    return buildDemoBootstrap(db, me.id);
   }
 
   async createUser(payload) {

@@ -167,6 +167,8 @@ function buildBootstrapPayload(db, ctx) {
       trackMissing: Boolean(t.track_missing),
       createdBy: t.created_by,
       createdAt: t.created_at,
+      updatedAt: t.updated_at || '',
+      updatedBy: t.updated_by || '',
       applicableUserIds: applicable.map((u) => u.id),
       submissions: subsByTask.get(t.id) || [],
     };
@@ -196,6 +198,8 @@ function buildBootstrapPayload(db, ctx) {
       pinned: Boolean(a.pinned),
       author: a.author,
       date: a.date,
+      updatedAt: a.updated_at || '',
+      updatedBy: a.updated_by || '',
     }));
 
   const links = db
@@ -207,6 +211,8 @@ function buildBootstrapPayload(db, ctx) {
       subtitle: l.subtitle,
       type: l.type,
       url: sanitizeUrl(l.url) ?? '#',
+      updatedAt: l.updated_at || '',
+      updatedBy: l.updated_by || '',
     }));
 
   const views = db
@@ -255,7 +261,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const method = req.method.toUpperCase();
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.3.0' });
+    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.4.0' });
   }
 
   // Login (no prior session required)
@@ -626,7 +632,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
 
   const taskIdMatch = /^\/api\/tasks\/([^/]+)$/.exec(pathname);
   if (method === 'PATCH' && taskIdMatch) {
-    assertManager(ctx);
+    assertAdmin(ctx);
     const taskId = decodeURIComponent(taskIdMatch[1]);
     const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
     if (!existing) throw new HttpError(404, '找不到該作業項目');
@@ -637,16 +643,16 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const taskType = body.taskType === 'once' ? 'once' : body.taskType === 'routine' ? 'routine' : existing.task_type;
     const cycle = strField(body.cycle ?? existing.cycle, { label: '週期', required: false, max: 30 }) || existing.cycle;
     const trackerLevel = ['dept', 'team', 'both'].includes(body.trackerLevel) ? body.trackerLevel : existing.tracker_level;
-    const targetGroup =
-      ctx.user.role === 'leader'
-        ? ctx.user.groupName
-        : strField(body.targetGroup ?? existing.target_group, { label: '適用組別', required: false, max: 40 }) || 'all';
+    const targetGroup = strField(body.targetGroup ?? existing.target_group, { label: '適用組別', required: false, max: 40 }) || 'all';
     const dueDate = strField(body.dueDate ?? existing.due_date, { label: '截止時間', required: false, max: 30 });
     const trackMissing = body.trackMissing !== undefined ? (body.trackMissing ? 1 : 0) : existing.track_missing;
+    const now = nowIsoMinute();
 
     db.prepare(
-      `UPDATE tasks SET title = ?, description = ?, task_type = ?, cycle = ?, tracker_level = ?, target_group = ?, due_date = ?, track_missing = ? WHERE id = ?`
-    ).run(title, desc, taskType, cycle, trackerLevel, targetGroup, dueDate, trackMissing, taskId);
+      `UPDATE tasks
+       SET title = ?, description = ?, task_type = ?, cycle = ?, tracker_level = ?, target_group = ?, due_date = ?, track_missing = ?, updated_at = ?, updated_by = ?
+       WHERE id = ?`
+    ).run(title, desc, taskType, cycle, trackerLevel, targetGroup, dueDate, trackMissing, now, ctx.user.displayName, taskId);
 
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
@@ -676,10 +682,32 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     return sendJson(res, 201, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
 
-  const noticeDelMatch = /^\/api\/announcements\/([^/]+)$/.exec(pathname);
-  if (method === 'DELETE' && noticeDelMatch) {
+  const noticeIdMatch = /^\/api\/announcements\/([^/]+)$/.exec(pathname);
+  if (method === 'PATCH' && noticeIdMatch) {
+    assertAdmin(ctx);
+    const nid = decodeURIComponent(noticeIdMatch[1]);
+    const existing = db.prepare('SELECT * FROM announcements WHERE id = ?').get(nid);
+    if (!existing) throw new HttpError(404, '找不到該公告項目');
+
+    const body = await readJsonBody(req);
+    const title = strField(body.title ?? existing.title, { label: '公告標題', required: true, max: 140 });
+    const content = strField(body.content ?? existing.content, { label: '公告內容', required: false, max: 2000 });
+    const category = ['重要', '行政', '例行'].includes(body.category) ? body.category : existing.category;
+    const pinned = body.pinned !== undefined ? (body.pinned ? 1 : 0) : existing.pinned;
+    const now = nowIsoMinute();
+
+    db.prepare(
+      `UPDATE announcements
+       SET title = ?, content = ?, category = ?, pinned = ?, updated_at = ?, updated_by = ?
+       WHERE id = ?`
+    ).run(title, content, category, pinned, now, ctx.user.displayName, nid);
+
+    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+  }
+
+  if (method === 'DELETE' && noticeIdMatch) {
     assertManager(ctx);
-    const nid = decodeURIComponent(noticeDelMatch[1]);
+    const nid = decodeURIComponent(noticeIdMatch[1]);
     db.prepare('DELETE FROM announcements WHERE id = ?').run(nid);
     db.prepare("DELETE FROM item_views WHERE item_type = 'announcement' AND item_id = ?").run(nid);
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
@@ -708,10 +736,36 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     return sendJson(res, 201, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
 
-  const linkDelMatch = /^\/api\/links\/([^/]+)$/.exec(pathname);
-  if (method === 'DELETE' && linkDelMatch) {
+  const linkIdMatch = /^\/api\/links\/([^/]+)$/.exec(pathname);
+  if (method === 'PATCH' && linkIdMatch) {
+    assertAdmin(ctx);
+    const lid = decodeURIComponent(linkIdMatch[1]);
+    const existing = db.prepare('SELECT * FROM links WHERE id = ?').get(lid);
+    if (!existing) throw new HttpError(404, '找不到該連結項目');
+
+    const body = await readJsonBody(req);
+    const title = strField(body.title ?? existing.title, { label: '連結名稱', required: true, max: 100 });
+    const subtitle = strField(body.subtitle ?? existing.subtitle, { label: '說明文字', required: false, max: 140 });
+    const type = ['folder', 'ppt', 'xls', 'doc', 'pdf', 'web'].includes(body.type) ? body.type : existing.type;
+    const rawUrl = body.url !== undefined ? body.url || '#' : existing.url;
+    const validUrl = sanitizeUrl(rawUrl);
+    if (validUrl === null) {
+      throw new HttpError(400, '網址格式不安全或不受支援（僅允許 https://、http://、mailto:、file://、相對路徑或 #）');
+    }
+    const now = nowIsoMinute();
+
+    db.prepare(
+      `UPDATE links
+       SET title = ?, subtitle = ?, type = ?, url = ?, updated_at = ?, updated_by = ?
+       WHERE id = ?`
+    ).run(title, subtitle, type, validUrl, now, ctx.user.displayName, lid);
+
+    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+  }
+
+  if (method === 'DELETE' && linkIdMatch) {
     assertManager(ctx);
-    const lid = decodeURIComponent(linkDelMatch[1]);
+    const lid = decodeURIComponent(linkIdMatch[1]);
     db.prepare('DELETE FROM links WHERE id = ?').run(lid);
     db.prepare("DELETE FROM item_views WHERE item_type = 'link' AND item_id = ?").run(lid);
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });

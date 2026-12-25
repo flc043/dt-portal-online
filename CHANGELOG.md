@@ -3,6 +3,13 @@
 All notable changes to `dt-portal-online` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) and [Semantic Versioning](https://semver.org/lang/zh-TW/).
 
+## [1.4.0] - 2026-12-25
+### Added
+- **管理員編輯已發布內容與編輯時間註記**：
+  - 後端 SQLite `tasks`、`announcements`、`links` 資料表新增 `updated_at` 與 `updated_by` 欄位（內建既有資料庫自動補欄遷移機制），並新增／強化 `PATCH /api/tasks/:id`、`PATCH /api/announcements/:id`、`PATCH /api/links/:id`（僅限 `admin` 權限＋CSRF 驗證＋連結協議白名單檢查）。
+  - 管理員於「審核與管理 → 各清單瀏覽紀錄總覽」、「部門／團隊總覽」、「部門公告」與「常用連結」皆可直接點擊「編輯」修改已發布的作業、公告與連結。
+  - 編輯儲存後，所有對應卡片、表格與詳情視窗皆會即時註記「`已編輯於 YYYY-MM-DD HH:mm（編輯者）`」，讓全體同仁清楚辨識內容最新修訂時間。
+
 ## [1.3.0] - 2026-12-25
 ### Added
 - **全站項目級「誰點閱瀏覽過」追蹤紀錄**：

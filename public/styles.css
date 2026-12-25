@@ -675,6 +675,32 @@ a.link-card:hover { border-color: var(--accent); background: var(--accent-wash);
   border-bottom: none;
 }
 
+.edited-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-family: var(--mono);
+  color: var(--ink-muted);
+  background: var(--sheet-alt);
+  border: 1px dashed var(--rule);
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+
+.edit-form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+@media (max-width: 520px) {
+  .edit-form-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Dialogs */
 dialog.portal-dialog {
   margin: auto;
