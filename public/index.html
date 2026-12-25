@@ -182,7 +182,10 @@
               <button class="seg-btn active" data-team-level="all" type="button">全部層級</button>
               <button class="seg-btn" data-team-level="dept" type="button">部門主管</button>
               <button class="seg-btn" data-team-level="team" type="button">團隊主管</button>
-              <select class="select-input ml-6" id="teamGroupFilter" aria-label="組別篩選">
+              <select class="select-input ml-6" id="teamGroupFilter" aria-label="Group 篩選">
+                <option value="all">全部 Group</option>
+              </select>
+              <select class="select-input ml-6" id="teamSubGroupFilter" aria-label="組別篩選">
                 <option value="all">全部組別</option>
               </select>
             </div>
@@ -307,12 +310,18 @@
                 </select>
               </div>
               <div class="field">
-                <label for="mTaskTargetGroup">指派對象組別</label>
+                <label for="mTaskTargetGroup">指派 Group</label>
                 <select id="mTaskTargetGroup">
-                  <option value="all">全體成員</option>
+                  <option value="all">全體技術部</option>
                 </select>
               </div>
-              <div class="field span-2">
+              <div class="field">
+                <label for="mTaskTargetTeam">指派組別</label>
+                <select id="mTaskTargetTeam">
+                  <option value="all">全部組別</option>
+                </select>
+              </div>
+              <div class="field">
                 <label for="mTaskDesc">作業說明</label>
                 <input id="mTaskDesc" type="text" placeholder="填寫上傳路徑或注意事項">
               </div>
@@ -379,19 +388,22 @@
           </div>
         </div>
 
-        <!-- Admin-only User Accounts -->
+        <!-- Admin-only User Accounts & Org Roster -->
         <div class="section hidden" id="adminUsersSection">
           <div class="section-head">
             <div>
-              <div class="section-title">內網帳號與權限管理（僅管理員）</div>
-              <div class="section-sub">所有密碼皆於後端採 scrypt 加鹽雜湊儲存，不連外網帳號</div>
+              <div class="section-title">技術部組織名單與內網帳號管理（僅管理員）</div>
+              <div class="section-sub" id="orgRosterSummaryText">技術部共 6 個 Group、30 個組｜所有密碼皆採 scrypt 加鹽雜湊儲存</div>
             </div>
           </div>
           <div class="section-body">
+            <div class="org-grid mb-12" id="orgRosterGrid"></div>
+
             <div class="form-grid mb-12">
-              <div class="field"><label for="uNewUsername">登入帳號 *</label><input id="uNewUsername" type="text" placeholder="例如：lin01"></div>
+              <div class="field"><label for="uNewUsername">登入帳號 *</label><input id="uNewUsername" type="text" placeholder="例如：g1t1_15"></div>
               <div class="field"><label for="uNewName">姓名 *</label><input id="uNewName" type="text" placeholder="例如：林雅婷"></div>
-              <div class="field"><label for="uNewGroup">組別</label><input id="uNewGroup" type="text" placeholder="例如：第一組"></div>
+              <div class="field"><label for="uNewGroup">所屬 Group</label><input id="uNewGroup" type="text" placeholder="例如：技術group 1"></div>
+              <div class="field"><label for="uNewTeam">所屬組別</label><input id="uNewTeam" type="text" placeholder="例如：第1組"></div>
               <div class="field">
                 <label for="uNewRole">角色權限</label>
                 <select id="uNewRole">
@@ -401,11 +413,25 @@
                 </select>
               </div>
               <div class="field"><label for="uNewPassword">初始密碼（至少 8 碼）*</label><input id="uNewPassword" type="password" placeholder="至少 8 個字元"></div>
-              <div class="field flex-end"><button class="btn btn-sm btn-primary" id="btnCreateUser" type="button">建立內網帳號</button></div>
+              <div class="field span-3 flex-end"><button class="btn btn-sm btn-primary" id="btnCreateUser" type="button">建立內網帳號</button></div>
             </div>
+
+            <div class="toolbar mb-10">
+              <div class="filter-group">
+                <select class="select-input" id="adminUserGroupFilter" aria-label="篩選 Group">
+                  <option value="all">全部 Group</option>
+                </select>
+                <select class="select-input" id="adminUserTeamFilter" aria-label="篩選組別">
+                  <option value="all">全部組別</option>
+                </select>
+                <span class="text-xs muted mono" id="adminUserCountHint">共 0 人</span>
+              </div>
+              <input class="search-input" id="adminUserSearch" type="search" aria-label="搜尋帳號或姓名" placeholder="搜尋帳號、姓名或組別…">
+            </div>
+
             <div class="table-wrap">
               <table>
-                <thead><tr><th>帳號</th><th>姓名</th><th>組別</th><th>角色</th><th>狀態</th><th>操作</th></tr></thead>
+                <thead><tr><th>帳號</th><th>姓名</th><th>所屬 Group</th><th>組別</th><th>角色</th><th>狀態</th><th>操作</th></tr></thead>
                 <tbody id="adminUserTbody"></tbody>
               </table>
             </div>
@@ -530,7 +556,15 @@
       <span id="viewAuditTitle">項目瀏覽紀錄明細</span>
       <button class="btn btn-xs" id="btnCloseViewAudit" type="button">關閉</button>
     </div>
-    <div class="modal-body" id="viewAuditBody"></div>
+    <div class="modal-body">
+      <div class="flex-row-sm mb-10">
+        <label class="text-xs fw-bold muted" for="viewAuditGroupFilter">依 Group 篩選：</label>
+        <select class="select-input" id="viewAuditGroupFilter">
+          <option value="all">全部 Group</option>
+        </select>
+      </div>
+      <div id="viewAuditBody"></div>
+    </div>
     <div class="modal-foot">
       <button class="btn btn-sm" id="btnCopyUnviewed" type="button">複製未瀏覽名單</button>
       <button class="btn btn-sm btn-ink" id="btnViewAuditOk" type="button">關閉</button>
@@ -575,13 +609,19 @@
               </select>
             </div>
             <div class="field">
-              <label for="eTaskGroup">適用組別</label>
+              <label for="eTaskGroup">適用 Group</label>
               <select id="eTaskGroup"></select>
             </div>
           </div>
-          <div class="field">
-            <label for="eTaskDue">截止日期與時間</label>
-            <input id="eTaskDue" type="datetime-local">
+          <div class="edit-form-row">
+            <div class="field">
+              <label for="eTaskTeam">適用組別</label>
+              <select id="eTaskTeam"></select>
+            </div>
+            <div class="field">
+              <label for="eTaskDue">截止日期與時間</label>
+              <input id="eTaskDue" type="datetime-local">
+            </div>
           </div>
           <div class="field">
             <label for="eTaskDesc">作業說明</label>

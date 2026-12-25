@@ -132,7 +132,7 @@ function strField(val, { label, required = false, max = 200 } = {}) {
 function buildBootstrapPayload(db, ctx) {
   const settings = getPortalSettings(db);
   const activeUsers = db
-    .prepare('SELECT * FROM users WHERE active = 1 ORDER BY group_name ASC, display_name ASC')
+    .prepare('SELECT * FROM users WHERE active = 1 ORDER BY group_name ASC, team_name ASC, role ASC, display_name ASC')
     .all()
     .map(sanitizeUserPublic);
 
@@ -154,7 +154,10 @@ function buildBootstrapPayload(db, ctx) {
   }
 
   const tasks = taskRows.map((t) => {
-    const applicable = activeUsers.filter((u) => t.target_group === 'all' || u.groupName === t.target_group);
+    const tTeam = t.target_team || 'all';
+    const applicable = activeUsers.filter(
+      (u) => (t.target_group === 'all' || u.groupName === t.target_group) && (tTeam === 'all' || u.teamName === tTeam)
+    );
     return {
       id: t.id,
       title: t.title,
@@ -163,6 +166,7 @@ function buildBootstrapPayload(db, ctx) {
       cycle: t.cycle,
       trackerLevel: t.tracker_level,
       targetGroup: t.target_group,
+      targetTeam: tTeam,
       dueDate: t.due_date,
       trackMissing: Boolean(t.track_missing),
       createdBy: t.created_by,
@@ -248,7 +252,7 @@ function buildBootstrapPayload(db, ctx) {
 
   if (ctx.user.role === 'admin') {
     payload.allUsers = db
-      .prepare('SELECT * FROM users ORDER BY active DESC, role ASC, group_name ASC, display_name ASC')
+      .prepare('SELECT * FROM users ORDER BY active DESC, group_name ASC, team_name ASC, role ASC, display_name ASC')
       .all()
       .map(sanitizeUserPublic);
   }
@@ -261,7 +265,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const method = req.method.toUpperCase();
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.4.0' });
+    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.5.0' });
   }
 
   // Login (no prior session required)
@@ -596,21 +600,27 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const targetGroup =
       ctx.user.role === 'leader'
         ? ctx.user.groupName
-        : strField(body.targetGroup, { label: '適用組別', required: false, max: 40 }) || 'all';
+        : strField(body.targetGroup, { label: '適用 Group', required: false, max: 40 }) || 'all';
+    const targetTeam =
+      ctx.user.role === 'leader' && ctx.user.teamName
+        ? ctx.user.teamName
+        : targetGroup === 'all'
+          ? 'all'
+          : strField(body.targetTeam, { label: '適用組別', required: false, max: 40 }) || 'all';
     const dueDate = strField(body.dueDate, { label: '截止時間', required: false, max: 30 });
     const trackMissing = body.trackMissing === false ? 0 : 1;
 
     const id = newId('t');
     const now = nowIsoMinute();
     db.prepare(
-      `INSERT INTO tasks (id, title, description, task_type, cycle, tracker_level, target_group, due_date, track_missing, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(id, title, desc, taskType, cycle, trackerLevel, targetGroup, dueDate, trackMissing, ctx.user.id, now);
+      `INSERT INTO tasks (id, title, description, task_type, cycle, tracker_level, target_group, target_team, due_date, track_missing, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, title, desc, taskType, cycle, trackerLevel, targetGroup, targetTeam, dueDate, trackMissing, ctx.user.id, now);
 
     // Notify applicable members of new task
     const members = db
-      .prepare("SELECT id FROM users WHERE active = 1 AND (? = 'all' OR group_name = ?)")
-      .all(targetGroup, targetGroup);
+      .prepare("SELECT id FROM users WHERE active = 1 AND (? = 'all' OR group_name = ?) AND (? = 'all' OR team_name = ?)")
+      .all(targetGroup, targetGroup, targetTeam, targetTeam);
     const insNotif = db.prepare(
       'INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)'
     );
@@ -643,16 +653,20 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const taskType = body.taskType === 'once' ? 'once' : body.taskType === 'routine' ? 'routine' : existing.task_type;
     const cycle = strField(body.cycle ?? existing.cycle, { label: '週期', required: false, max: 30 }) || existing.cycle;
     const trackerLevel = ['dept', 'team', 'both'].includes(body.trackerLevel) ? body.trackerLevel : existing.tracker_level;
-    const targetGroup = strField(body.targetGroup ?? existing.target_group, { label: '適用組別', required: false, max: 40 }) || 'all';
+    const targetGroup = strField(body.targetGroup ?? existing.target_group, { label: '適用 Group', required: false, max: 40 }) || 'all';
+    const targetTeam =
+      targetGroup === 'all'
+        ? 'all'
+        : strField(body.targetTeam ?? existing.target_team ?? 'all', { label: '適用組別', required: false, max: 40 }) || 'all';
     const dueDate = strField(body.dueDate ?? existing.due_date, { label: '截止時間', required: false, max: 30 });
     const trackMissing = body.trackMissing !== undefined ? (body.trackMissing ? 1 : 0) : existing.track_missing;
     const now = nowIsoMinute();
 
     db.prepare(
       `UPDATE tasks
-       SET title = ?, description = ?, task_type = ?, cycle = ?, tracker_level = ?, target_group = ?, due_date = ?, track_missing = ?, updated_at = ?, updated_by = ?
+       SET title = ?, description = ?, task_type = ?, cycle = ?, tracker_level = ?, target_group = ?, target_team = ?, due_date = ?, track_missing = ?, updated_at = ?, updated_by = ?
        WHERE id = ?`
-    ).run(title, desc, taskType, cycle, trackerLevel, targetGroup, dueDate, trackMissing, now, ctx.user.displayName, taskId);
+    ).run(title, desc, taskType, cycle, trackerLevel, targetGroup, targetTeam, dueDate, trackMissing, now, ctx.user.displayName, taskId);
 
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
@@ -780,7 +794,8 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
       throw new HttpError(400, '帳號僅允許 2–40 碼英數字及 . _ -');
     }
     const displayName = strField(body.displayName, { label: '姓名', required: true, max: 60 });
-    const groupName = strField(body.groupName, { label: '組別', required: false, max: 40 }) || '未分組';
+    const groupName = strField(body.groupName, { label: 'Group', required: false, max: 40 }) || '未分組';
+    const teamName = strField(body.teamName, { label: '組別', required: false, max: 40 });
     const email = strField(body.email, { label: 'Email', required: false, max: 120 });
     const role = ['admin', 'leader', 'member'].includes(body.role) ? body.role : 'member';
     const password = String(body.password ?? '');
@@ -791,9 +806,9 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     if (dup) throw new HttpError(409, '此登入帳號已存在');
 
     db.prepare(
-      `INSERT INTO users (id, username, display_name, group_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 3, ?)`
-    ).run(newId('u'), username, displayName, groupName, email, role, hashPassword(password), nowIsoMinute());
+      `INSERT INTO users (id, username, display_name, group_name, team_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 3, ?)`
+    ).run(newId('u'), username, displayName, groupName, teamName, email, role, hashPassword(password), nowIsoMinute());
 
     return sendJson(res, 201, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
@@ -820,11 +835,13 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     }
 
     const displayName = strField(body.displayName ?? target.display_name, { label: '姓名', required: true, max: 60 });
-    const groupName = strField(body.groupName ?? target.group_name, { label: '組別', required: false, max: 40 }) || '未分組';
+    const groupName = strField(body.groupName ?? target.group_name, { label: 'Group', required: false, max: 40 }) || '未分組';
+    const teamName = strField(body.teamName ?? target.team_name ?? '', { label: '組別', required: false, max: 40 });
 
-    db.prepare('UPDATE users SET display_name = ?, group_name = ?, role = ?, active = ? WHERE id = ?').run(
+    db.prepare('UPDATE users SET display_name = ?, group_name = ?, team_name = ?, role = ?, active = ? WHERE id = ?').run(
       displayName,
       groupName,
+      teamName,
       nextRole,
       nextActive,
       uid

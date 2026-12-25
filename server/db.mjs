@@ -6,6 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword } from './auth.mjs';
+import { DEPT_NAME, generateTechDeptRoster } from '../public/roster.js';
 
 export function pad2(n) {
   return String(n).padStart(2, '0');
@@ -60,6 +61,7 @@ export function initDatabase(dbPath, { adminInitPassword = process.env.ADMIN_INI
       username TEXT NOT NULL UNIQUE COLLATE NOCASE,
       display_name TEXT NOT NULL,
       group_name TEXT NOT NULL DEFAULT '未分組',
+      team_name TEXT NOT NULL DEFAULT '',
       email TEXT NOT NULL DEFAULT '',
       role TEXT NOT NULL CHECK (role IN ('admin', 'leader', 'member')),
       password_hash TEXT NOT NULL,
@@ -90,6 +92,7 @@ export function initDatabase(dbPath, { adminInitPassword = process.env.ADMIN_INI
       cycle TEXT NOT NULL DEFAULT '每月',
       tracker_level TEXT NOT NULL CHECK (tracker_level IN ('dept', 'team', 'both')),
       target_group TEXT NOT NULL DEFAULT 'all',
+      target_team TEXT NOT NULL DEFAULT 'all',
       due_date TEXT NOT NULL DEFAULT '',
       track_missing INTEGER NOT NULL DEFAULT 1,
       created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
@@ -161,12 +164,20 @@ export function initDatabase(dbPath, { adminInitPassword = process.env.ADMIN_INI
     CREATE INDEX IF NOT EXISTS idx_item_views_user ON item_views(user_id);
   `);
 
-  ensureEditColumns(db);
+  ensureSchemaColumns(db);
   seedInitialData(db, adminInitPassword);
   return db;
 }
 
-function ensureEditColumns(db) {
+function ensureSchemaColumns(db) {
+  const userCols = new Set(db.prepare('PRAGMA table_info(users)').all().map((c) => c.name));
+  if (!userCols.has('team_name')) {
+    db.exec("ALTER TABLE users ADD COLUMN team_name TEXT NOT NULL DEFAULT '';");
+  }
+  const taskCols = new Set(db.prepare('PRAGMA table_info(tasks)').all().map((c) => c.name));
+  if (!taskCols.has('target_team')) {
+    db.exec("ALTER TABLE tasks ADD COLUMN target_team TEXT NOT NULL DEFAULT 'all';");
+  }
   for (const table of ['tasks', 'announcements', 'links']) {
     const cols = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
     if (!cols.has('updated_at')) {
@@ -186,44 +197,49 @@ function seedInitialData(db, adminInitPassword) {
   const memberDefaultPwd = hashPassword('Member@2026');
   const adminPwd = hashPassword(adminInitPassword);
 
-  const insertSetting = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
-  insertSetting.run('deptName', 'DT首頁');
-  insertSetting.run('subtitle', '個人化作業追蹤・自動提醒・公司內網入口');
-  insertSetting.run('updatedBy', '部門行政窗口');
-  insertSetting.run('version', '1.4.0');
+  db.exec('BEGIN;');
+  try {
+    const insertSetting = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
+    insertSetting.run('deptName', DEPT_NAME);
+    insertSetting.run('subtitle', '技術部 6 Group・30 組｜個人化作業追蹤・自動提醒・公司內網入口');
+    insertSetting.run('updatedBy', '技術部行政窗口');
+    insertSetting.run('version', '1.5.0');
 
-  const insertUser = db.prepare(`
-    INSERT INTO users (id, username, display_name, group_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 3, ?)
-  `);
+    const insertUser = db.prepare(`
+      INSERT INTO users (id, username, display_name, group_name, team_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 3, ?)
+    `);
 
-  const seedUsers = [
-    ['u_admin', 'makoto', 'Makoto（管理員）', '行政組', 'makoto@intranet.local', 'admin', adminPwd],
-    ['u_wang', 'wang', '王小明', '第一組', 'wang@intranet.local', 'leader', memberDefaultPwd],
-    ['u_chen', 'chen', '陳大華', '第一組', 'chen@intranet.local', 'member', memberDefaultPwd],
-    ['u_chang', 'chang', '張志豪', '第二組', 'chang@intranet.local', 'leader', memberDefaultPwd],
-    ['u_lee', 'lee', '李俊傑', '第二組', 'lee@intranet.local', 'member', memberDefaultPwd],
-    ['u_wu', 'wu', '吳佩珊', '行政組', 'wu@intranet.local', 'member', memberDefaultPwd],
-  ];
-  for (const u of seedUsers) {
-    insertUser.run(...u, now);
-  }
+    const roster = generateTechDeptRoster();
+    for (const u of roster) {
+      insertUser.run(
+        u.id,
+        u.username,
+        u.displayName,
+        u.groupName,
+        u.teamName,
+        u.email,
+        u.role,
+        u.role === 'admin' ? adminPwd : memberDefaultPwd,
+        now
+      );
+    }
 
-  const insertTask = db.prepare(`
-    INSERT INTO tasks (id, title, description, task_type, cycle, tracker_level, target_group, due_date, track_missing, created_by, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
+    const insertTask = db.prepare(`
+      INSERT INTO tasks (id, title, description, task_type, cycle, tracker_level, target_group, target_team, due_date, track_missing, created_by, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
 
-  const seedTasks = [
-    ['t01', '每月工時表核對', '確認加班與請假紀錄無誤後送出', 'routine', '每月', 'dept', 'all', nowIsoMinute(16), 1, 'u_admin'],
-    ['t02', '年底資訊安全宣導測驗', '完成公司內網資安宣導測驗並保留完成編號', 'once', '單次', 'both', 'all', nowIsoMinute(-18), 1, 'u_admin'],
-    ['t03', '每週工作週報', '於內網週報區填寫本週進度與下週重點', 'routine', '每週', 'team', 'all', nowIsoMinute(42), 1, 'u_wang'],
-    ['t04', '第二組設備校驗紀錄', '確認第二組測試機台標籤與校驗日期', 'once', '單次', 'team', '第二組', nowIsoMinute(96), 1, 'u_chang'],
-    ['t05', '部門設備盤點表', '核對配發筆電與資產編號', 'routine', '每季', 'dept', 'all', nowIsoMinute(168), 0, 'u_admin'],
-  ];
-  for (const t of seedTasks) {
-    insertTask.run(...t, now);
-  }
+    const seedTasks = [
+      ['t01', '每月工時表核對', '確認加班與請假紀錄無誤後送出', 'routine', '每月', 'dept', 'all', 'all', nowIsoMinute(16), 1, 'u_admin'],
+      ['t02', '年底資訊安全宣導測驗', '完成公司內網資安宣導測驗並保留完成編號', 'once', '單次', 'both', 'all', 'all', nowIsoMinute(-18), 1, 'u_admin'],
+      ['t03', '每週工作週報', '於內網週報區填寫本週進度與下週重點', 'routine', '每週', 'team', 'all', 'all', nowIsoMinute(42), 1, 'u_wang'],
+      ['t04', '技術group 2 第1組設備校驗紀錄', '確認技術group 2 第1組測試機台標籤與校驗日期', 'once', '單次', 'team', '技術group 2', '第1組', nowIsoMinute(96), 1, 'u_chang'],
+      ['t05', '部門設備盤點表', '核對配發筆電與資產編號', 'routine', '每季', 'dept', 'all', 'all', nowIsoMinute(168), 0, 'u_admin'],
+    ];
+    for (const t of seedTasks) {
+      insertTask.run(...t, now);
+    }
 
   const insertSub = db.prepare(`
     INSERT INTO submissions (task_id, user_id, status, note, reject_reason, submitted_at, reviewed_by, reviewed_at)
@@ -296,11 +312,16 @@ function seedInitialData(db, adminInitPassword) {
   for (const v of seedViews) {
     insertView.run(...v);
   }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
 }
 
 export function getPortalSettings(db) {
   const rows = db.prepare('SELECT key, value FROM settings').all();
-  const obj = { deptName: 'DT首頁', subtitle: '個人化作業追蹤・自動提醒・公司內網入口', updatedBy: '部門行政窗口', version: '1.3.0' };
+  const obj = { deptName: DEPT_NAME, subtitle: '技術部 6 Group・30 組｜個人化作業追蹤・自動提醒・公司內網入口', updatedBy: '技術部行政窗口', version: '1.5.0' };
   for (const r of rows) obj[r.key] = r.value;
   return obj;
 }
@@ -312,6 +333,7 @@ export function sanitizeUserPublic(row) {
     username: row.username,
     displayName: row.display_name,
     groupName: row.group_name,
+    teamName: row.team_name || '',
     email: row.email,
     role: row.role,
     active: Boolean(row.active),
