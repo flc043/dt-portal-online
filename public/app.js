@@ -21,6 +21,7 @@ const state = {
   submittingTaskId: null,
   detailTaskId: null,
   auditContext: null,
+  editingTarget: null,
   pollTimer: null,
   notifiedDesktopKeys: new Set(),
 };
@@ -47,6 +48,19 @@ const fromDatetimeLocal = (val) => {
   if (!dt) return '';
   const p = (n) => String(n).padStart(2, '0');
   return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())} ${p(dt.getHours())}:${p(dt.getMinutes())}`;
+};
+
+const toDatetimeLocal = (val) => {
+  const dt = parseDue(val);
+  if (!dt) return '';
+  const p = (n) => String(n).padStart(2, '0');
+  return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}T${p(dt.getHours())}:${p(dt.getMinutes())}`;
+};
+
+const editedBadge = (item) => {
+  if (!item?.updatedAt) return '';
+  const by = item.updatedBy ? `（${item.updatedBy}）` : '';
+  return `<span class="edited-note" title="編輯者：${esc(item.updatedBy || '管理員')}">已編輯於 ${esc(item.updatedAt)}${esc(by)}</span>`;
 };
 
 const getUrgency = (dueDate, isCompleted) => {
@@ -105,7 +119,8 @@ const notifDialog = document.getElementById('notifDialog');
 const settingsDialog = document.getElementById('settingsDialog');
 const taskDetailDialog = document.getElementById('taskDetailDialog');
 const viewAuditDialog = document.getElementById('viewAuditDialog');
-for (const d of [autoReminderDialog, submitTaskDialog, notifDialog, settingsDialog, taskDetailDialog, viewAuditDialog]) {
+const editContentDialog = document.getElementById('editContentDialog');
+for (const d of [autoReminderDialog, submitTaskDialog, notifDialog, settingsDialog, taskDetailDialog, viewAuditDialog, editContentDialog]) {
   wireBackdrop(d);
 }
 
@@ -230,7 +245,7 @@ async function openTaskDetailModal(taskId) {
 
   document.getElementById('taskDetailTitle').textContent = task.title;
   document.getElementById('taskDetailBody').innerHTML =
-    `<div class="flex-row-sm mb-8">${typeBadge(task)}${levelBadge(task.trackerLevel)}<span class="tag tag-green">已記錄瀏覽（共 ${viewSum.myView?.viewCount || 1} 次）</span></div>` +
+    `<div class="flex-row-sm mb-8">${typeBadge(task)}${levelBadge(task.trackerLevel)}<span class="tag tag-green">已記錄瀏覽（共 ${viewSum.myView?.viewCount || 1} 次）</span>${editedBadge(task)}</div>` +
     `<div class="text-sm mb-8"><strong>說明：</strong>${esc(task.desc || '無額外說明')}</div>` +
     `<div class="text-sm mb-8"><strong>適用對象：</strong>${task.targetGroup === 'all' ? '全體成員' : esc(task.targetGroup)}</div>` +
     `<div class="text-sm mb-8"><strong>截止時間：</strong><span class="mono">${esc(task.dueDate || '未定')}</span>（<span class="fw-bold ${urg.cls === 'red' ? 'text-red' : urg.cls === 'amber' ? 'text-amber' : ''}">${esc(urg.label)}</span>）</div>` +
@@ -245,6 +260,74 @@ async function openTaskDetailModal(taskId) {
   submitBtn.textContent = myStatus === 'pending' ? '更新備註' : myStatus === 'rejected' ? '重新回報繳交' : '回報我已繳交';
 
   taskDetailDialog.showModal();
+}
+
+function openEditContentModal(itemType, itemId) {
+  if (!state.bootstrap || state.bootstrap.user?.role !== 'admin') {
+    showToast('僅限系統管理員編輯已發布內容');
+    return;
+  }
+
+  const { members, tasks, announcements, links } = state.bootstrap;
+  const taskBox = document.getElementById('editTaskFields');
+  const noticeBox = document.getElementById('editNoticeFields');
+  const linkBox = document.getElementById('editLinkFields');
+  const metaEl = document.getElementById('editContentMeta');
+  taskBox.classList.add('hidden');
+  noticeBox.classList.add('hidden');
+  linkBox.classList.add('hidden');
+
+  let item = null;
+  if (itemType === 'task') {
+    item = tasks.find((x) => x.id === itemId);
+    if (!item) return;
+    document.getElementById('editContentTitle').textContent = '編輯已發布作業';
+    const groups = [...new Set(members.map((m) => m.groupName).filter(Boolean))];
+    if (item.targetGroup && item.targetGroup !== 'all' && !groups.includes(item.targetGroup)) {
+      groups.push(item.targetGroup);
+    }
+    const gSel = document.getElementById('eTaskGroup');
+    gSel.innerHTML = `<option value="all">全體成員</option>${groups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('')}`;
+    document.getElementById('eTaskTitle').value = item.title || '';
+    document.getElementById('eTaskType').value = item.taskType === 'once' ? 'once' : 'routine';
+    document.getElementById('eTaskCycle').value = item.cycle || '';
+    document.getElementById('eTaskLevel').value = item.trackerLevel || 'dept';
+    gSel.value = item.targetGroup || 'all';
+    document.getElementById('eTaskDue').value = toDatetimeLocal(item.dueDate);
+    document.getElementById('eTaskDesc').value = item.desc || '';
+    taskBox.classList.remove('hidden');
+  } else if (itemType === 'announcement') {
+    item = announcements.find((x) => x.id === itemId);
+    if (!item) return;
+    document.getElementById('editContentTitle').textContent = '編輯已發布公告';
+    document.getElementById('eNoticeTitle').value = item.title || '';
+    document.getElementById('eNoticeCategory').value = ['重要', '行政', '例行'].includes(item.category) ? item.category : '重要';
+    document.getElementById('eNoticePinned').checked = Boolean(item.pinned);
+    document.getElementById('eNoticeContent').value = item.content || '';
+    noticeBox.classList.remove('hidden');
+  } else if (itemType === 'link') {
+    item = links.find((x) => x.id === itemId);
+    if (!item) return;
+    document.getElementById('editContentTitle').textContent = '編輯常用連結';
+    document.getElementById('eLinkTitle').value = item.title || '';
+    document.getElementById('eLinkSub').value = item.subtitle || '';
+    document.getElementById('eLinkType').value = item.type || 'web';
+    document.getElementById('eLinkUrl').value = item.url || '#';
+    linkBox.classList.remove('hidden');
+  } else {
+    return;
+  }
+
+  state.editingTarget = { itemType, itemId };
+  if (item.updatedAt) {
+    metaEl.textContent = `上次編輯：${item.updatedAt}${item.updatedBy ? `（${item.updatedBy}）` : ''}`;
+    metaEl.classList.remove('hidden');
+  } else {
+    metaEl.textContent = '';
+    metaEl.classList.add('hidden');
+  }
+
+  editContentDialog.showModal();
 }
 
 /* ===== PERSONAL REMINDER ENGINE (Auto Pop-up + Web Notification API) ===== */
@@ -566,6 +649,7 @@ function renderMyTab(unreadCount) {
             `<div class="flex-row-sm mb-4">` +
               `${typeBadge(t)}${levelBadge(t.trackerLevel)}${statusBadge}${myViewBadge}` +
               (t.targetGroup !== 'all' ? `<span class="tag tag-slate">${esc(t.targetGroup)}專屬</span>` : '') +
+              `${editedBadge(t)}` +
             `</div>` +
             `<button class="task-title-btn" data-view-task="${esc(t.id)}" type="button">${esc(t.title)}</button>` +
             `<div class="text-sm muted mt-4">${esc(t.desc || '無額外說明')}</div>` +
@@ -589,7 +673,8 @@ function renderMyTab(unreadCount) {
 }
 
 function renderTeamTab(isManager) {
-  const { members, tasks } = state.bootstrap;
+  const { user, members, tasks } = state.bootstrap;
+  const isAdmin = user.role === 'admin';
   const memberMap = new Map(members.map((m) => [m.id, m]));
   const q = state.teamSearch.trim().toLowerCase();
 
@@ -629,11 +714,19 @@ function renderTeamTab(isManager) {
     const lbl = [missing.length ? `未交 ${missing.length} 人` : '', pending.length ? `待確認 ${pending.length} 人` : ''].filter(Boolean).join(' · ');
     const viewSum = getItemViewSummary('task', t.id, scopeMembers);
 
+    const actionBtns = [];
+    if (isManager && inc) {
+      actionBtns.push(`<button class="btn btn-xs btn-primary" data-send-chase="${esc(t.id)}" type="button">發送催繳通知</button>`);
+    }
+    if (isAdmin) {
+      actionBtns.push(`<button class="btn btn-xs" data-edit-content="task" data-edit-id="${esc(t.id)}" type="button">編輯</button>`);
+    }
+
     rows.push(
       `<tr>` +
         `<td data-label="類型／對象"><div class="td-content">${typeBadge(t)}<div class="text-xs muted mt-4">${t.targetGroup === 'all' ? '全體' : esc(t.targetGroup)}</div></div></td>` +
         `<td data-label="追蹤層級"><div class="td-content">${levelBadge(t.trackerLevel)}</div></td>` +
-        `<td data-label="作業名稱"><div class="td-content"><button class="task-title-btn" data-view-task="${esc(t.id)}" type="button">${esc(t.title)}</button><div class="text-xs muted">${esc(t.desc)}</div></div></td>` +
+        `<td data-label="作業名稱"><div class="td-content"><button class="task-title-btn" data-view-task="${esc(t.id)}" type="button">${esc(t.title)}</button><div class="text-xs muted">${esc(t.desc)}</div>${t.updatedAt ? `<div class="mt-4">${editedBadge(t)}</div>` : ''}</div></td>` +
         `<td data-label="截止時間"><div class="td-content"><div class="mono text-sm">${esc(t.dueDate || '未定')}</div><div class="text-xs fw-bold ${urg.cls === 'red' ? 'text-red' : urg.cls === 'amber' ? 'text-amber' : ''}">${esc(urg.label)}</div></div></td>` +
         `<td data-label="繳交進度"><div class="td-content">` +
           `<div class="prog-line"><progress class="prog-bar ${barCls}" max="100" value="${pct}"></progress><span class="prog-nums">${confirmed.length}/${scopeMembers.length}</span></div>` +
@@ -642,11 +735,9 @@ function renderTeamTab(isManager) {
             `<button class="view-stat-btn" data-open-audit="task" data-audit-id="${esc(t.id)}" type="button">已瀏覽 ${viewSum.viewed.length}/${viewSum.total}</button>` +
           `</div>` +
         `</div></td>` +
-        `<td data-label="操作" class="nowrap"><div class="td-content">` +
-          (isManager && inc
-            ? `<button class="btn btn-xs btn-primary" data-send-chase="${esc(t.id)}" type="button">發送催繳通知</button>`
-            : '<span class="text-xs muted">-</span>') +
-        `</div></td>` +
+        `<td data-label="操作" class="nowrap"><div class="td-content"><div class="flex-row-sm">` +
+          (actionBtns.length ? actionBtns.join('') : '<span class="text-xs muted">-</span>') +
+        `</div></div></td>` +
       `</tr>`
     );
 
@@ -671,6 +762,7 @@ function renderTeamTab(isManager) {
 }
 
 function renderNoticesTab(announcements) {
+  const isAdmin = state.bootstrap?.user?.role === 'admin';
   const q = state.noticeSearch.trim().toLowerCase();
   const list = announcements.filter((a) => !q || `${a.title} ${a.content} ${a.author}`.toLowerCase().includes(q));
   document.getElementById('noticeList').innerHTML = list.length
@@ -689,10 +781,12 @@ function renderNoticesTab(announcements) {
                   (isReadByMe ? `<span class="tag tag-green">已讀（${esc(viewSum.myView.lastViewedAt)}）</span>` : '<span class="tag tag-amber">未讀</span>') +
                   `<span class="mono">${esc(n.date)}</span>` +
                   `<span>發布：${esc(n.author)}</span>` +
+                  `${editedBadge(n)}` +
                 `</div>` +
                 `<div class="flex-row-sm">` +
                   `<button class="view-stat-btn" data-open-audit="announcement" data-audit-id="${esc(n.id)}" type="button">已瀏覽 ${viewSum.viewed.length}/${viewSum.total}</button>` +
                   `<button class="btn btn-xs ${isReadByMe ? '' : 'btn-primary'}" data-read-announcement="${esc(n.id)}" type="button">${isExpanded ? '收合' : isReadByMe ? '展開全文' : '點擊閱讀並記錄'}</button>` +
+                  (isAdmin ? `<button class="btn btn-xs" data-edit-content="announcement" data-edit-id="${esc(n.id)}" type="button">編輯</button>` : '') +
                 `</div>` +
               `</div>` +
               `<div class="notice-title">${esc(n.title)}</div>` +
@@ -705,6 +799,7 @@ function renderNoticesTab(announcements) {
 }
 
 function renderLinksTab(links) {
+  const isAdmin = state.bootstrap?.user?.role === 'admin';
   const lMap = { folder: 'DIR', ppt: 'PPT', xls: 'XLS', doc: 'DOC', pdf: 'PDF', web: 'WEB' };
   document.getElementById('linksGrid').innerHTML = links.length
     ? links
@@ -719,11 +814,11 @@ function renderLinksTab(links) {
             href === '#'
               ? `<button class="link-card link-card--placeholder" data-click-link="${esc(l.id)}" type="button">` +
                   `<div class="link-type">${esc(lMap[l.type] || 'LINK')}</div>` +
-                  `<div><div class="fw-bold">${esc(l.title)} <span class="tag tag-slate">尚未設定</span></div><div class="text-sm muted">${esc(l.subtitle)}</div></div>` +
+                  `<div><div class="fw-bold">${esc(l.title)} <span class="tag tag-slate">尚未設定</span></div><div class="text-sm muted">${esc(l.subtitle)}</div>${l.updatedAt ? `<div class="mt-4">${editedBadge(l)}</div>` : ''}</div>` +
                 `</button>`
               : `<a class="link-card" data-click-link="${esc(l.id)}" href="${esc(href)}" target="_blank" rel="noopener noreferrer">` +
                   `<div class="link-type">${esc(lMap[l.type] || 'LINK')}</div>` +
-                  `<div><div class="fw-bold">${esc(l.title)}</div><div class="text-sm muted">${esc(l.subtitle)}</div></div>` +
+                  `<div><div class="fw-bold">${esc(l.title)}</div><div class="text-sm muted">${esc(l.subtitle)}</div>${l.updatedAt ? `<div class="mt-4">${editedBadge(l)}</div>` : ''}</div>` +
                 `</a>`;
 
           return (
@@ -731,7 +826,10 @@ function renderLinksTab(links) {
               cardMain +
               `<div class="link-card-footer">` +
                 myStatus +
-                `<button class="view-stat-btn" data-open-audit="link" data-audit-id="${esc(l.id)}" type="button">已瀏覽 ${viewSum.viewed.length}/${viewSum.total}</button>` +
+                `<div class="flex-row-sm">` +
+                  `<button class="view-stat-btn" data-open-audit="link" data-audit-id="${esc(l.id)}" type="button">已瀏覽 ${viewSum.viewed.length}/${viewSum.total}</button>` +
+                  (isAdmin ? `<button class="btn btn-xs" data-edit-content="link" data-edit-id="${esc(l.id)}" type="button">編輯</button>` : '') +
+                `</div>` +
               `</div>` +
             `</div>`
           );
@@ -776,10 +874,11 @@ function renderManageTab() {
     : '<div class="text-sm muted">目前沒有待審核的繳交回報。</div>';
 
   // Per-item view coverage table
+  const isAdmin = user.role === 'admin';
   const coverageRows = [];
-  const pushRow = (type, id, title, targetMembers) => {
+  const pushRow = (type, item, targetMembers) => {
     if (state.manageViewFilter !== 'all' && state.manageViewFilter !== type) return;
-    const sum = getItemViewSummary(type, id, targetMembers);
+    const sum = getItemViewSummary(type, item.id, targetMembers);
     const pct = sum.total ? Math.round((sum.viewed.length / sum.total) * 100) : 100;
     const barCls = pct === 100 ? 'done' : pct >= 50 ? '' : 'warn';
     const typeTag =
@@ -791,10 +890,13 @@ function renderManageTab() {
     coverageRows.push(
       `<tr>` +
         `<td data-label="類型"><div class="td-content">${typeTag}</div></td>` +
-        `<td data-label="清單項目"><div class="td-content"><strong>${esc(title)}</strong></div></td>` +
+        `<td data-label="清單項目"><div class="td-content"><strong>${esc(item.title)}</strong>${item.updatedAt ? `<div class="mt-4">${editedBadge(item)}</div>` : ''}</div></td>` +
         `<td data-label="已瀏覽人數"><div class="td-content mono">${sum.viewed.length}/${sum.total} 人（未看 ${sum.unviewed.length}）</div></td>` +
         `<td data-label="覆蓋率"><div class="td-content"><div class="prog-line"><progress class="prog-bar ${barCls}" max="100" value="${pct}"></progress><span class="prog-nums">${pct}%</span></div></div></td>` +
-        `<td data-label="操作" class="nowrap"><div class="td-content"><button class="btn btn-xs" data-open-audit="${type}" data-audit-id="${esc(id)}" type="button">查看誰看過</button></div></td>` +
+        `<td data-label="操作" class="nowrap"><div class="td-content"><div class="flex-row-sm">` +
+          `<button class="btn btn-xs" data-open-audit="${type}" data-audit-id="${esc(item.id)}" type="button">查看誰看過</button>` +
+          (isAdmin ? `<button class="btn btn-xs btn-ink" data-edit-content="${type}" data-edit-id="${esc(item.id)}" type="button">編輯</button>` : '') +
+        `</div></div></td>` +
       `</tr>`
     );
   };
@@ -802,11 +904,11 @@ function renderManageTab() {
   for (const t of tasks) {
     const appSet = new Set(t.applicableUserIds);
     const targetMembers = members.filter((m) => appSet.has(m.id) && (user.role === 'admin' || m.groupName === user.groupName));
-    pushRow('task', t.id, t.title, targetMembers);
+    pushRow('task', t, targetMembers);
   }
   const visibleMembers = user.role === 'admin' ? members : members.filter((m) => m.groupName === user.groupName);
-  for (const a of announcements) pushRow('announcement', a.id, a.title, visibleMembers);
-  for (const l of links) pushRow('link', l.id, l.title, visibleMembers);
+  for (const a of announcements) pushRow('announcement', a, visibleMembers);
+  for (const l of links) pushRow('link', l, visibleMembers);
 
   document.getElementById('manageViewsTbody').innerHTML =
     coverageRows.join('') || '<tr><td colspan="5"><div class="empty-state">目前沒有可追蹤的清單項目。</div></td></tr>';
@@ -1313,6 +1415,12 @@ document.getElementById('adminUserTbody').addEventListener('click', async (e) =>
 
 /* ===== VIEW TRACKING & AUDIT MODALS ===== */
 document.getElementById('appShell').addEventListener('click', async (e) => {
+  const editBtn = e.target.closest('[data-edit-content]');
+  if (editBtn) {
+    openEditContentModal(editBtn.dataset.editContent, editBtn.dataset.editId);
+    return;
+  }
+
   const auditBtn = e.target.closest('[data-open-audit]');
   if (auditBtn) {
     openViewAuditModal(auditBtn.dataset.openAudit, auditBtn.dataset.auditId);
@@ -1387,6 +1495,57 @@ document.getElementById('btnCopyUnviewed').addEventListener('click', async () =>
   } catch {
     showToast(`尚未瀏覽：${names}`);
   }
+});
+
+document.getElementById('btnCloseEditContent').addEventListener('click', () => editContentDialog.close());
+document.getElementById('btnCancelEditContent').addEventListener('click', () => editContentDialog.close());
+document.getElementById('editContentForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const target = state.editingTarget;
+  if (!target) return;
+  const saveBtn = document.getElementById('btnSaveEditContent');
+
+  await withBusyButton(saveBtn, '儲存中…', async () => {
+    try {
+      if (target.itemType === 'task') {
+        const title = document.getElementById('eTaskTitle').value.trim();
+        if (!title) return showToast('請輸入作業名稱');
+        const taskType = document.getElementById('eTaskType').value;
+        state.bootstrap = await api.updateTask(target.itemId, {
+          title,
+          taskType,
+          cycle: document.getElementById('eTaskCycle').value.trim() || (taskType === 'once' ? '單次' : '每月'),
+          trackerLevel: document.getElementById('eTaskLevel').value,
+          targetGroup: document.getElementById('eTaskGroup').value,
+          dueDate: fromDatetimeLocal(document.getElementById('eTaskDue').value),
+          desc: document.getElementById('eTaskDesc').value.trim(),
+        });
+      } else if (target.itemType === 'announcement') {
+        const title = document.getElementById('eNoticeTitle').value.trim();
+        if (!title) return showToast('請輸入公告標題');
+        state.bootstrap = await api.updateAnnouncement(target.itemId, {
+          title,
+          category: document.getElementById('eNoticeCategory').value,
+          pinned: document.getElementById('eNoticePinned').checked,
+          content: document.getElementById('eNoticeContent').value.trim(),
+        });
+      } else if (target.itemType === 'link') {
+        const title = document.getElementById('eLinkTitle').value.trim();
+        if (!title) return showToast('請輸入連結名稱');
+        state.bootstrap = await api.updateLink(target.itemId, {
+          title,
+          subtitle: document.getElementById('eLinkSub').value.trim(),
+          type: document.getElementById('eLinkType').value,
+          url: document.getElementById('eLinkUrl').value.trim() || '#',
+        });
+      }
+      editContentDialog.close();
+      renderApp();
+      showToast('已更新內容並註記編輯時間！');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 });
 
 /* ===== STARTUP ===== */

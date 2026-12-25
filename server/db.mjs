@@ -93,7 +93,9 @@ export function initDatabase(dbPath, { adminInitPassword = process.env.ADMIN_INI
       due_date TEXT NOT NULL DEFAULT '',
       track_missing INTEGER NOT NULL DEFAULT 1,
       created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT '',
+      updated_by TEXT NOT NULL DEFAULT ''
     );
 
     CREATE TABLE IF NOT EXISTS submissions (
@@ -129,7 +131,9 @@ export function initDatabase(dbPath, { adminInitPassword = process.env.ADMIN_INI
       pinned INTEGER NOT NULL DEFAULT 0,
       author TEXT NOT NULL DEFAULT '',
       date TEXT NOT NULL,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT '',
+      updated_by TEXT NOT NULL DEFAULT ''
     );
 
     CREATE TABLE IF NOT EXISTS links (
@@ -138,7 +142,9 @@ export function initDatabase(dbPath, { adminInitPassword = process.env.ADMIN_INI
       subtitle TEXT NOT NULL DEFAULT '',
       type TEXT NOT NULL DEFAULT 'web',
       url TEXT NOT NULL DEFAULT '#',
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT '',
+      updated_by TEXT NOT NULL DEFAULT ''
     );
 
     CREATE TABLE IF NOT EXISTS item_views (
@@ -155,8 +161,21 @@ export function initDatabase(dbPath, { adminInitPassword = process.env.ADMIN_INI
     CREATE INDEX IF NOT EXISTS idx_item_views_user ON item_views(user_id);
   `);
 
+  ensureEditColumns(db);
   seedInitialData(db, adminInitPassword);
   return db;
+}
+
+function ensureEditColumns(db) {
+  for (const table of ['tasks', 'announcements', 'links']) {
+    const cols = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+    if (!cols.has('updated_at')) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';`);
+    }
+    if (!cols.has('updated_by')) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN updated_by TEXT NOT NULL DEFAULT '';`);
+    }
+  }
 }
 
 function seedInitialData(db, adminInitPassword) {
@@ -171,7 +190,7 @@ function seedInitialData(db, adminInitPassword) {
   insertSetting.run('deptName', 'DT首頁');
   insertSetting.run('subtitle', '個人化作業追蹤・自動提醒・公司內網入口');
   insertSetting.run('updatedBy', '部門行政窗口');
-  insertSetting.run('version', '1.3.0');
+  insertSetting.run('version', '1.4.0');
 
   const insertUser = db.prepare(`
     INSERT INTO users (id, username, display_name, group_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)

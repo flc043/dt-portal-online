@@ -537,6 +537,115 @@
     </div>
   </dialog>
 
+  <!-- ==================== DIALOG 7: EDIT PUBLISHED CONTENT (ADMIN) ==================== -->
+  <dialog class="portal-dialog" id="editContentDialog" aria-labelledby="editContentTitle">
+    <div class="modal-head">
+      <span id="editContentTitle">編輯已發布內容</span>
+      <button class="btn btn-xs" id="btnCloseEditContent" type="button">關閉</button>
+    </div>
+    <form id="editContentForm">
+      <div class="modal-body">
+        <div class="text-xs muted mb-10 hidden" id="editContentMeta"></div>
+
+        <div class="hidden" id="editTaskFields">
+          <div class="field">
+            <label for="eTaskTitle">作業名稱 *</label>
+            <input id="eTaskTitle" type="text" maxlength="120">
+          </div>
+          <div class="edit-form-row">
+            <div class="field">
+              <label for="eTaskType">作業類型</label>
+              <select id="eTaskType">
+                <option value="routine">例行作業</option>
+                <option value="once">單次作業</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="eTaskCycle">週期標籤</label>
+              <input id="eTaskCycle" type="text" maxlength="30" placeholder="例如：每月 / 每週 / 單次">
+            </div>
+          </div>
+          <div class="edit-form-row">
+            <div class="field">
+              <label for="eTaskLevel">追蹤層級</label>
+              <select id="eTaskLevel">
+                <option value="dept">部門主管</option>
+                <option value="team">團隊主管</option>
+                <option value="both">部門＋團隊</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="eTaskGroup">適用組別</label>
+              <select id="eTaskGroup"></select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="eTaskDue">截止日期與時間</label>
+            <input id="eTaskDue" type="datetime-local">
+          </div>
+          <div class="field">
+            <label for="eTaskDesc">作業說明</label>
+            <textarea id="eTaskDesc" maxlength="500"></textarea>
+          </div>
+        </div>
+
+        <div class="hidden" id="editNoticeFields">
+          <div class="field">
+            <label for="eNoticeTitle">公告標題 *</label>
+            <input id="eNoticeTitle" type="text" maxlength="140">
+          </div>
+          <div class="edit-form-row">
+            <div class="field">
+              <label for="eNoticeCategory">分類</label>
+              <select id="eNoticeCategory">
+                <option value="重要">重要</option>
+                <option value="行政">行政</option>
+                <option value="例行">例行</option>
+              </select>
+            </div>
+            <div class="field flex-end">
+              <label class="inline-check"><input type="checkbox" id="eNoticePinned"> 置頂公告</label>
+            </div>
+          </div>
+          <div class="field">
+            <label for="eNoticeContent">公告內容</label>
+            <textarea id="eNoticeContent" maxlength="2000"></textarea>
+          </div>
+        </div>
+
+        <div class="hidden" id="editLinkFields">
+          <div class="field">
+            <label for="eLinkTitle">連結名稱 *</label>
+            <input id="eLinkTitle" type="text" maxlength="100">
+          </div>
+          <div class="field">
+            <label for="eLinkSub">說明文字</label>
+            <input id="eLinkSub" type="text" maxlength="140">
+          </div>
+          <div class="field">
+            <label for="eLinkType">類型</label>
+            <select id="eLinkType">
+              <option value="folder">資料夾</option>
+              <option value="ppt">簡報</option>
+              <option value="xls">試算表</option>
+              <option value="doc">文件</option>
+              <option value="pdf">PDF</option>
+              <option value="web">網頁</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="eLinkUrl">網址（僅允許安全協議或 #）</label>
+            <input id="eLinkUrl" type="text" placeholder="https://... 或 #">
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-sm" id="btnCancelEditContent" type="button">取消</button>
+        <button class="btn btn-sm btn-primary" id="btnSaveEditContent" type="submit">儲存變更</button>
+      </div>
+    </form>
+  </dialog>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

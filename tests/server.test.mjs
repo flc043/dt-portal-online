@@ -294,6 +294,74 @@ describe('dt-portal-online server & security suite', () => {
     );
   });
 
+  it('allows only admins to edit published tasks, announcements, and links and records edit timestamps', async () => {
+    const lee = await loginAs('lee', 'Member@2026');
+    const wang = await loginAs('wang', 'Member@2026');
+    const admin = await loginAs('makoto', 'Admin@2026');
+
+    // Member & leader cannot edit published content
+    const mEdit = await req('/api/announcements/a01', {
+      method: 'PATCH',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { title: 'Hacked' },
+    });
+    assert.equal(mEdit.res.status, 403);
+
+    const lEdit = await req('/api/tasks/t01', {
+      method: 'PATCH',
+      cookie: wang.cookie,
+      csrf: wang.csrf,
+      body: { title: 'Leader Edit' },
+    });
+    assert.equal(lEdit.res.status, 403);
+
+    // Admin edits task, announcement, and link
+    const tEdit = await req('/api/tasks/t01', {
+      method: 'PATCH',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { title: '每月工時表核對（已更新）', desc: '請確認本月加班與特休紀錄' },
+    });
+    assert.equal(tEdit.res.status, 200);
+    const updatedTask = tEdit.json.bootstrap.tasks.find((t) => t.id === 't01');
+    assert.equal(updatedTask.title, '每月工時表核對（已更新）');
+    assert(updatedTask.updatedAt.length >= 16, 'Task updatedAt should be recorded');
+    assert.equal(updatedTask.updatedBy, 'Makoto（管理員）');
+
+    const aEdit = await req('/api/announcements/a01', {
+      method: 'PATCH',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { title: 'DT首頁啟用說明（修訂版）', content: '新增修訂內容', category: '行政', pinned: true },
+    });
+    assert.equal(aEdit.res.status, 200);
+    const updatedNotice = aEdit.json.bootstrap.announcements.find((a) => a.id === 'a01');
+    assert.equal(updatedNotice.title, 'DT首頁啟用說明（修訂版）');
+    assert(updatedNotice.updatedAt.length >= 16, 'Announcement updatedAt should be recorded');
+    assert.equal(updatedNotice.updatedBy, 'Makoto（管理員）');
+
+    const badLinkEdit = await req('/api/links/l01', {
+      method: 'PATCH',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { title: 'Bad', url: 'javascript:alert(1)' },
+    });
+    assert.equal(badLinkEdit.res.status, 400);
+
+    const lOk = await req('/api/links/l01', {
+      method: 'PATCH',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { title: '部門共用檔案入口（新版）', subtitle: '內網 NAS', type: 'folder', url: 'https://intranet.example.local/files' },
+    });
+    assert.equal(lOk.res.status, 200);
+    const updatedLink = lOk.json.bootstrap.links.find((l) => l.id === 'l01');
+    assert.equal(updatedLink.title, '部門共用檔案入口（新版）');
+    assert(updatedLink.updatedAt.length >= 16, 'Link updatedAt should be recorded');
+    assert.equal(updatedLink.updatedBy, 'Makoto（管理員）');
+  });
+
   it('has clean JS syntax across all public modules', () => {
     const root = path.resolve(import.meta.dirname, '..');
     for (const rel of ['public/api.js', 'public/app.js']) {
