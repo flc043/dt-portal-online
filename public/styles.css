@@ -580,6 +580,101 @@ a.link-card:hover { border-color: var(--accent); background: var(--accent-wash);
 .link-card--placeholder { background: var(--sheet-alt); border-style: dashed; color: var(--ink-mid); cursor: default; }
 .link-type { width: 40px; height: 40px; flex-shrink: 0; border: 1px solid var(--rule); background: var(--sheet-alt); display: flex; align-items: center; justify-content: center; font-size: 10.5px; font-weight: 700; font-family: var(--mono); color: var(--accent); text-transform: uppercase; }
 
+/* View Tracking UI */
+.task-title-btn {
+  appearance: none;
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.task-title-btn:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.view-stat-btn {
+  appearance: none;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-wash);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-family: var(--mono);
+  min-height: 28px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.view-stat-btn:hover {
+  background: var(--accent);
+  color: var(--sheet);
+  border-color: var(--accent);
+}
+
+.link-card-wrap {
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.link-card-wrap .link-card {
+  border: none;
+  flex: 1;
+}
+.link-card-footer {
+  padding: 7px 12px;
+  border-top: 1px solid var(--rule-light);
+  background: var(--sheet-alt);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.notice-preview {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.view-audit-section {
+  margin-bottom: 14px;
+}
+.view-audit-section:last-child {
+  margin-bottom: 0;
+}
+.view-log-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--rule-light);
+  margin-top: 6px;
+}
+.view-log-row {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--rule-light);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+.view-log-row:last-child {
+  border-bottom: none;
+}
+
 /* Dialogs */
 dialog.portal-dialog {
   margin: auto;

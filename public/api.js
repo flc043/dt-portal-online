@@ -4,7 +4,7 @@
  * - GitHub Pages 線上體驗模式：偵測無後端時自動啟用本機模擬，供線上操作與展示
  */
 
-const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_1';
+const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_3';
 const DEMO_SESSION_KEY = 'dt_portal_online_demo_uid_v1';
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -34,7 +34,7 @@ function createDemoSeed() {
       deptName: 'DT首頁',
       subtitle: '個人化作業追蹤・自動提醒・公司內網入口',
       updatedBy: '部門行政窗口',
-      version: '1.2.0',
+      version: '1.3.0',
     },
     users: [
       { id: 'u_admin', username: 'makoto', displayName: 'Makoto（管理員）', groupName: '行政組', email: 'makoto@intranet.local', role: 'admin', demoPass: 'Admin@2026', active: true, notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: now },
@@ -100,13 +100,31 @@ function createDemoSeed() {
       { id: 'l02', title: '週報簡報公版', subtitle: '最新部門公版範本', type: 'ppt', url: '#' },
       { id: 'l03', title: '資安宣導教材與 SOP', subtitle: '內網知識庫文件', type: 'pdf', url: '#' },
     ],
+    views: [
+      { itemType: 'task', itemId: 't01', userId: 'u_admin', firstViewedAt: now, lastViewedAt: now, viewCount: 2 },
+      { itemType: 'task', itemId: 't01', userId: 'u_wang', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
+      { itemType: 'task', itemId: 't01', userId: 'u_chen', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
+      { itemType: 'task', itemId: 't01', userId: 'u_wu', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
+      { itemType: 'task', itemId: 't02', userId: 'u_admin', firstViewedAt: now, lastViewedAt: now, viewCount: 2 },
+      { itemType: 'task', itemId: 't02', userId: 'u_wang', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
+      { itemType: 'task', itemId: 't02', userId: 'u_chang', firstViewedAt: now, lastViewedAt: now, viewCount: 2 },
+      { itemType: 'announcement', itemId: 'a01', userId: 'u_admin', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
+      { itemType: 'announcement', itemId: 'a01', userId: 'u_wang', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
+      { itemType: 'announcement', itemId: 'a01', userId: 'u_wu', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
+      { itemType: 'link', itemId: 'l01', userId: 'u_admin', firstViewedAt: now, lastViewedAt: now, viewCount: 3 },
+      { itemType: 'link', itemId: 'l01', userId: 'u_wang', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
+    ],
   };
 }
 
 function loadDemoDb() {
   try {
     const raw = localStorage.getItem(DEMO_STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed.views)) parsed.views = [];
+      return parsed;
+    }
   } catch {
     // ignore
   }
@@ -132,6 +150,7 @@ function buildDemoBootstrap(db, userId) {
   const rawUser = db.users.find((u) => u.id === userId && u.active);
   if (!rawUser) return null;
   const activeMembers = db.users.filter((u) => u.active).map(stripDemoUser);
+  const activeIdSet = new Set(activeMembers.map((m) => m.id));
   const tasks = db.tasks.map((t) => ({
     ...t,
     applicableUserIds: activeMembers
@@ -148,6 +167,7 @@ function buildDemoBootstrap(db, userId) {
     notifications: db.notifications.filter((n) => n.userId === rawUser.id),
     announcements: db.announcements,
     links: db.links,
+    views: (db.views || []).filter((v) => activeIdSet.has(v.userId)),
   };
   if (rawUser.role === 'admin') {
     payload.allUsers = db.users.map(stripDemoUser);
@@ -239,6 +259,28 @@ export class PortalApiClient {
     sessionStorage.removeItem(DEMO_SESSION_KEY);
   }
 
+  async recordView(itemType, itemId) {
+    if (this.mode === 'server') {
+      const res = await this.serverFetch('/api/views', { method: 'POST', body: { itemType, itemId } });
+      return res.view;
+    }
+    const db = loadDemoDb();
+    const meId = sessionStorage.getItem(DEMO_SESSION_KEY);
+    if (!meId) return null;
+    const now = nowTimestamp();
+    if (!Array.isArray(db.views)) db.views = [];
+    let existing = db.views.find((v) => v.itemType === itemType && v.itemId === itemId && v.userId === meId);
+    if (existing) {
+      existing.lastViewedAt = now;
+      existing.viewCount = Number(existing.viewCount || 1) + 1;
+    } else {
+      existing = { itemType, itemId, userId: meId, firstViewedAt: now, lastViewedAt: now, viewCount: 1 };
+      db.views.unshift(existing);
+    }
+    saveDemoDb(db);
+    return { ...existing };
+  }
+
   async submitTask(taskId, note) {
     if (this.mode === 'server') {
       const res = await this.serverFetch(`/api/tasks/${encodeURIComponent(taskId)}/submit`, { method: 'POST', body: { note } });
@@ -252,6 +294,10 @@ export class PortalApiClient {
     const now = nowTimestamp();
     task.submissions = task.submissions.filter((s) => s.userId !== me.id);
     task.submissions.push({ userId: me.id, status: 'pending', note: String(note || '').trim(), rejectReason: '', submittedAt: now });
+    if (!Array.isArray(db.views)) db.views = [];
+    const existingView = db.views.find((v) => v.itemType === 'task' && v.itemId === taskId && v.userId === me.id);
+    if (existingView) existingView.lastViewedAt = now;
+    else db.views.unshift({ itemType: 'task', itemId: taskId, userId: me.id, firstViewedAt: now, lastViewedAt: now, viewCount: 1 });
     for (const r of db.users) {
       if (r.active && r.id !== me.id && (r.role === 'admin' || (r.role === 'leader' && r.groupName === me.groupName))) {
         db.notifications.unshift({ id: uid('n'), userId: r.id, type: 'review', title: `待審核回報：${task.title}`, body: `${me.displayName}（${me.groupName}）已回報完成。`, taskId, isRead: false, createdAt: now });

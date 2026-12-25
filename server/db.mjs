@@ -140,6 +140,19 @@ export function initDatabase(dbPath, { adminInitPassword = process.env.ADMIN_INI
       url TEXT NOT NULL DEFAULT '#',
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS item_views (
+      item_type TEXT NOT NULL CHECK (item_type IN ('task', 'announcement', 'link')),
+      item_id TEXT NOT NULL,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      first_viewed_at TEXT NOT NULL,
+      last_viewed_at TEXT NOT NULL,
+      view_count INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY (item_type, item_id, user_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_item_views_item ON item_views(item_type, item_id);
+    CREATE INDEX IF NOT EXISTS idx_item_views_user ON item_views(user_id);
   `);
 
   seedInitialData(db, adminInitPassword);
@@ -158,7 +171,7 @@ function seedInitialData(db, adminInitPassword) {
   insertSetting.run('deptName', 'DT首頁');
   insertSetting.run('subtitle', '個人化作業追蹤・自動提醒・公司內網入口');
   insertSetting.run('updatedBy', '部門行政窗口');
-  insertSetting.run('version', '1.2.0');
+  insertSetting.run('version', '1.3.0');
 
   const insertUser = db.prepare(`
     INSERT INTO users (id, username, display_name, group_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
@@ -232,21 +245,43 @@ function seedInitialData(db, adminInitPassword) {
     INSERT INTO announcements (id, title, content, category, pinned, author, date, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  insertNotice.run(newId('a'), 'DT首頁內網線上版啟用說明', '即日起請使用個人內網帳號登入，系統將自動追蹤個人待辦作業，並在到期前自動跳出通知提醒。', '重要', 1, '部門行政窗口', todayDateStr(), now);
-  insertNotice.run(newId('a'), '部門週會簡報格式更新', '自本週起統一使用新版週報公版，請各組於每週五前完成回報。', '例行', 0, '部門主管', todayDateStr(), now);
+  insertNotice.run('a01', 'DT首頁內網線上版啟用說明', '即日起請使用個人內網帳號登入，系統將自動追蹤個人待辦作業，並在到期前自動跳出通知提醒。', '重要', 1, '部門行政窗口', todayDateStr(), now);
+  insertNotice.run('a02', '部門週會簡報格式更新', '自本週起統一使用新版週報公版，請各組於每週五前完成回報。', '例行', 0, '部門主管', todayDateStr(), now);
 
   const insertLink = db.prepare(`
     INSERT INTO links (id, title, subtitle, type, url, created_at)
     VALUES (?, ?, ?, ?, ?, ?)
   `);
-  insertLink.run(newId('l'), '部門共用檔案入口', '公司內網檔案伺服器', 'folder', '#', now);
-  insertLink.run(newId('l'), '週報簡報公版', '最新部門公版範本', 'ppt', '#', now);
-  insertLink.run(newId('l'), '資安宣導教材與 SOP', '內網知識庫文件', 'pdf', '#', now);
+  insertLink.run('l01', '部門共用檔案入口', '公司內網檔案伺服器', 'folder', '#', now);
+  insertLink.run('l02', '週報簡報公版', '最新部門公版範本', 'ppt', '#', now);
+  insertLink.run('l03', '資安宣導教材與 SOP', '內網知識庫文件', 'pdf', '#', now);
+
+  const insertView = db.prepare(`
+    INSERT INTO item_views (item_type, item_id, user_id, first_viewed_at, last_viewed_at, view_count)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  const seedViews = [
+    ['task', 't01', 'u_admin', now, now, 2],
+    ['task', 't01', 'u_wang', now, now, 1],
+    ['task', 't01', 'u_chen', now, now, 1],
+    ['task', 't01', 'u_wu', now, now, 1],
+    ['task', 't02', 'u_admin', now, now, 2],
+    ['task', 't02', 'u_wang', now, now, 1],
+    ['task', 't02', 'u_chang', now, now, 2],
+    ['announcement', 'a01', 'u_admin', now, now, 1],
+    ['announcement', 'a01', 'u_wang', now, now, 1],
+    ['announcement', 'a01', 'u_wu', now, now, 1],
+    ['link', 'l01', 'u_admin', now, now, 3],
+    ['link', 'l01', 'u_wang', now, now, 1],
+  ];
+  for (const v of seedViews) {
+    insertView.run(...v);
+  }
 }
 
 export function getPortalSettings(db) {
   const rows = db.prepare('SELECT key, value FROM settings').all();
-  const obj = { deptName: 'DT首頁', subtitle: '個人化作業追蹤・自動提醒・公司內網入口', updatedBy: '部門行政窗口', version: '1.2.0' };
+  const obj = { deptName: 'DT首頁', subtitle: '個人化作業追蹤・自動提醒・公司內網入口', updatedBy: '部門行政窗口', version: '1.3.0' };
   for (const r of rows) obj[r.key] = r.value;
   return obj;
 }

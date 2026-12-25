@@ -209,6 +209,24 @@ function buildBootstrapPayload(db, ctx) {
       url: sanitizeUrl(l.url) ?? '#',
     }));
 
+  const views = db
+    .prepare(
+      `SELECT v.item_type, v.item_id, v.user_id, v.first_viewed_at, v.last_viewed_at, v.view_count
+       FROM item_views v
+       JOIN users u ON u.id = v.user_id
+       WHERE u.active = 1
+       ORDER BY v.last_viewed_at DESC`
+    )
+    .all()
+    .map((v) => ({
+      itemType: v.item_type,
+      itemId: v.item_id,
+      userId: v.user_id,
+      firstViewedAt: v.first_viewed_at,
+      lastViewedAt: v.last_viewed_at,
+      viewCount: Number(v.view_count || 1),
+    }));
+
   const payload = {
     mode: 'server',
     user: ctx.user,
@@ -219,6 +237,7 @@ function buildBootstrapPayload(db, ctx) {
     notifications,
     announcements,
     links,
+    views,
   };
 
   if (ctx.user.role === 'admin') {
@@ -236,7 +255,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const method = req.method.toUpperCase();
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.2.0' });
+    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.3.0' });
   }
 
   // Login (no prior session required)
@@ -352,6 +371,49 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     return sendJson(res, 200, { ok: true });
   }
 
+  // Record per-user click/view log for any list item (task / announcement / link)
+  if (method === 'POST' && pathname === '/api/views') {
+    const body = await readJsonBody(req);
+    const itemType = strField(body.itemType, { label: '項目類型', required: true, max: 20 });
+    const itemId = strField(body.itemId, { label: '項目 ID', required: true, max: 64 });
+    if (!['task', 'announcement', 'link'].includes(itemType)) {
+      throw new HttpError(400, '不支援的瀏覽項目類型');
+    }
+
+    const exists =
+      itemType === 'task'
+        ? db.prepare('SELECT id FROM tasks WHERE id = ?').get(itemId)
+        : itemType === 'announcement'
+          ? db.prepare('SELECT id FROM announcements WHERE id = ?').get(itemId)
+          : db.prepare('SELECT id FROM links WHERE id = ?').get(itemId);
+    if (!exists) throw new HttpError(404, '找不到對應的清單項目');
+
+    const now = nowIsoMinute();
+    db.prepare(
+      `INSERT INTO item_views (item_type, item_id, user_id, first_viewed_at, last_viewed_at, view_count)
+       VALUES (?, ?, ?, ?, ?, 1)
+       ON CONFLICT(item_type, item_id, user_id) DO UPDATE SET
+         last_viewed_at = excluded.last_viewed_at,
+         view_count = item_views.view_count + 1`
+    ).run(itemType, itemId, ctx.user.id, now, now);
+
+    const row = db
+      .prepare('SELECT * FROM item_views WHERE item_type = ? AND item_id = ? AND user_id = ?')
+      .get(itemType, itemId, ctx.user.id);
+
+    return sendJson(res, 200, {
+      ok: true,
+      view: {
+        itemType: row.item_type,
+        itemId: row.item_id,
+        userId: row.user_id,
+        firstViewedAt: row.first_viewed_at,
+        lastViewedAt: row.last_viewed_at,
+        viewCount: Number(row.view_count || 1),
+      },
+    });
+  }
+
   // Task submission by logged-in user (own record only)
   const submitMatch = /^\/api\/tasks\/([^/]+)\/submit$/.exec(pathname);
   if (method === 'POST' && submitMatch) {
@@ -377,6 +439,13 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
          reviewed_by = NULL,
          reviewed_at = ''`
     ).run(taskId, ctx.user.id, note, now);
+
+    db.prepare(
+      `INSERT INTO item_views (item_type, item_id, user_id, first_viewed_at, last_viewed_at, view_count)
+       VALUES ('task', ?, ?, ?, ?, 1)
+       ON CONFLICT(item_type, item_id, user_id) DO UPDATE SET
+         last_viewed_at = excluded.last_viewed_at`
+    ).run(taskId, ctx.user.id, now, now);
 
     // Notify admins & relevant group leaders
     const reviewers = db
@@ -586,6 +655,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     assertManager(ctx);
     const taskId = decodeURIComponent(taskIdMatch[1]);
     db.prepare('DELETE FROM tasks WHERE id = ?').run(taskId);
+    db.prepare("DELETE FROM item_views WHERE item_type = 'task' AND item_id = ?").run(taskId);
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
 
@@ -609,7 +679,9 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const noticeDelMatch = /^\/api\/announcements\/([^/]+)$/.exec(pathname);
   if (method === 'DELETE' && noticeDelMatch) {
     assertManager(ctx);
-    db.prepare('DELETE FROM announcements WHERE id = ?').run(decodeURIComponent(noticeDelMatch[1]));
+    const nid = decodeURIComponent(noticeDelMatch[1]);
+    db.prepare('DELETE FROM announcements WHERE id = ?').run(nid);
+    db.prepare("DELETE FROM item_views WHERE item_type = 'announcement' AND item_id = ?").run(nid);
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
 
@@ -639,7 +711,9 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const linkDelMatch = /^\/api\/links\/([^/]+)$/.exec(pathname);
   if (method === 'DELETE' && linkDelMatch) {
     assertManager(ctx);
-    db.prepare('DELETE FROM links WHERE id = ?').run(decodeURIComponent(linkDelMatch[1]));
+    const lid = decodeURIComponent(linkDelMatch[1]);
+    db.prepare('DELETE FROM links WHERE id = ?').run(lid);
+    db.prepare("DELETE FROM item_views WHERE item_type = 'link' AND item_id = ?").run(lid);
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
 
