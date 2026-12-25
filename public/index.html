@@ -13,7 +13,7 @@
 <body>
   <!-- Runtime mode indicator -->
   <div class="mode-strip hidden" id="modeStrip" role="status">
-    <span id="modeStripText">連線模式檢測中…</span>
+    <span class="mode-strip-text" id="modeStripText">連線模式檢測中…</span>
     <div class="flex-row-sm">
       <button class="btn btn-xs hidden" id="btnResetDemo" type="button">重置體驗資料</button>
     </div>
@@ -48,9 +48,9 @@
         <div class="text-sm fw-bold">GitHub Pages 線上體驗模式 — 點選角色一鍵試用：</div>
         <div class="text-xs muted mt-4">無外網後端時自動啟用本機模擬；正式上線請於公司內網執行 <code>npm start</code> 或 Docker 即可多人同步。</div>
         <div class="demo-account-grid">
-          <button class="btn btn-xs" data-demo-user="lee" type="button">一般同仁（李俊傑）</button>
-          <button class="btn btn-xs" data-demo-user="wang" type="button">團隊主管（王小明）</button>
-          <button class="btn btn-xs btn-ink" data-demo-user="makoto" type="button">管理員（Makoto）</button>
+          <button class="btn demo-account-btn" data-demo-user="lee" type="button">一般同仁<br>李俊傑</button>
+          <button class="btn demo-account-btn" data-demo-user="wang" type="button">團隊主管<br>王小明</button>
+          <button class="btn demo-account-btn" data-demo-user="makoto" type="button">管理員<br>Makoto</button>
         </div>
       </div>
     </section>
@@ -65,13 +65,15 @@
           <h1 class="brand-title" id="deptName">DT首頁</h1>
           <span class="brand-sub" id="deptSubtitle">個人化作業追蹤・自動提醒・公司內網入口</span>
         </div>
-        <div class="flex-row">
+        <div class="masthead-actions">
           <span class="user-pill" id="userPill"></span>
-          <button class="btn btn-sm notif-bell-btn" id="btnOpenNotifications" type="button" aria-label="開啟個人通知中心">
-            通知 <span class="notif-dot hidden" id="notifUnreadBadge">0</span>
-          </button>
-          <button class="btn btn-sm" id="btnOpenSettings" type="button">提醒與密碼</button>
-          <button class="btn btn-sm btn-ink" id="btnLogout" type="button">登出</button>
+          <div class="flex-row-sm">
+            <button class="btn btn-sm notif-bell-btn" id="btnOpenNotifications" type="button" aria-label="開啟個人通知中心">
+              通知 <span class="notif-dot hidden" id="notifUnreadBadge">0</span>
+            </button>
+            <button class="btn btn-sm" id="btnOpenSettings" type="button">設定</button>
+            <button class="btn btn-sm btn-ink" id="btnLogout" type="button">登出</button>
+          </div>
         </div>
       </div>
 
@@ -187,7 +189,7 @@
             <input class="search-input" id="teamSearch" type="search" aria-label="搜尋作業或成員" placeholder="搜尋作業或成員姓名…">
           </div>
           <div class="table-wrap">
-            <table>
+            <table class="table-responsive-cards">
               <thead>
                 <tr>
                   <th>類型／對象</th>

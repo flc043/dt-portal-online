@@ -1,6 +1,6 @@
 {
   "name": "dt-portal-online",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "DT部門線上作業追蹤與個人化通知系統（100% 內網可自架 Node.js 22 + SQLite 零外部依賴，同時支援 GitHub Pages 線上展示模式）",
   "type": "module",
   "private": true,

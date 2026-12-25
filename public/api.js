@@ -34,7 +34,7 @@ function createDemoSeed() {
       deptName: 'DT首頁',
       subtitle: '個人化作業追蹤・自動提醒・公司內網入口',
       updatedBy: '部門行政窗口',
-      version: '1.1.0',
+      version: '1.2.0',
     },
     users: [
       { id: 'u_admin', username: 'makoto', displayName: 'Makoto（管理員）', groupName: '行政組', email: 'makoto@intranet.local', role: 'admin', demoPass: 'Admin@2026', active: true, notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: now },
