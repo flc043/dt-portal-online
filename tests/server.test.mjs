@@ -212,6 +212,88 @@ describe('dt-portal-online server & security suite', () => {
     assert.equal(blocked.res.status, 429);
   });
 
+  it('records per-person item views, enforces server-side identity, and cascades on delete', async () => {
+    const lee = await loginAs('lee', 'Member@2026');
+    const admin = await loginAs('makoto', 'Admin@2026');
+
+    // First view on announcement a02 (attempting to forge userId must be ignored)
+    const v1 = await req('/api/views', {
+      method: 'POST',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { itemType: 'announcement', itemId: 'a02', userId: 'u_admin' },
+    });
+    assert.equal(v1.res.status, 200);
+    assert.equal(v1.json.view.userId, 'u_lee', 'Must record authenticated user, not forged userId');
+    assert.equal(v1.json.view.viewCount, 1);
+    const firstAt = v1.json.view.firstViewedAt;
+
+    // Second view increments viewCount while preserving firstViewedAt
+    const v2 = await req('/api/views', {
+      method: 'POST',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { itemType: 'announcement', itemId: 'a02' },
+    });
+    assert.equal(v2.res.status, 200);
+    assert.equal(v2.json.view.viewCount, 2);
+    assert.equal(v2.json.view.firstViewedAt, firstAt);
+
+    // Bootstrap payload includes the recorded view
+    const boot = await req('/api/bootstrap', { cookie: admin.cookie });
+    assert(
+      boot.json.views.some((v) => v.itemType === 'announcement' && v.itemId === 'a02' && v.userId === 'u_lee' && v.viewCount === 2),
+      'Bootstrap payload missing recorded view'
+    );
+
+    // Invalid itemType returns 400; nonexistent itemId returns 404
+    const badType = await req('/api/views', {
+      method: 'POST',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { itemType: 'secret', itemId: 'a02' },
+    });
+    assert.equal(badType.res.status, 400);
+
+    const missingItem = await req('/api/views', {
+      method: 'POST',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { itemType: 'link', itemId: 'does_not_exist' },
+    });
+    assert.equal(missingItem.res.status, 404);
+
+    // Create a temporary link, record a view, delete the link, verify view is cleaned up
+    const createdLink = await req('/api/links', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { title: 'Temp Link', subtitle: 'cascade test', type: 'share', url: 'https://example.com' },
+    });
+    assert.equal(createdLink.res.status, 201);
+    const tempLink = createdLink.json.bootstrap.links.find((l) => l.title === 'Temp Link');
+    assert(tempLink, 'Temp link not found');
+
+    const lv = await req('/api/views', {
+      method: 'POST',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { itemType: 'link', itemId: tempLink.id },
+    });
+    assert.equal(lv.res.status, 200);
+
+    const del = await req(`/api/links/${tempLink.id}`, {
+      method: 'DELETE',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+    });
+    assert.equal(del.res.status, 200);
+    assert(
+      !del.json.bootstrap.views.some((v) => v.itemType === 'link' && v.itemId === tempLink.id),
+      'Deleted link views were not cleaned up'
+    );
+  });
+
   it('has clean JS syntax across all public modules', () => {
     const root = path.resolve(import.meta.dirname, '..');
     for (const rel of ['public/api.js', 'public/app.js']) {

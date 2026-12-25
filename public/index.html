@@ -240,6 +240,36 @@
           <div class="section-body" id="manageQueueList"></div>
         </div>
 
+        <!-- Per-Item View Coverage Overview -->
+        <div class="section">
+          <div class="section-head">
+            <div>
+              <div class="section-title">各清單瀏覽紀錄總覽（誰有看過／誰沒看過）</div>
+              <div class="section-sub">紀錄每位同仁點擊瀏覽作業、部門公告與常用連結的首次／最近時間與次數</div>
+            </div>
+            <div class="filter-group">
+              <button class="seg-btn active" data-view-filter="all" type="button">全部</button>
+              <button class="seg-btn" data-view-filter="task" type="button">作業</button>
+              <button class="seg-btn" data-view-filter="announcement" type="button">公告</button>
+              <button class="seg-btn" data-view-filter="link" type="button">連結</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="table-responsive-cards">
+              <thead>
+                <tr>
+                  <th>類型</th>
+                  <th>清單項目名稱</th>
+                  <th>已瀏覽人數</th>
+                  <th>覆蓋率</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="manageViewsTbody"></tbody>
+            </table>
+          </div>
+        </div>
+
         <!-- Create / Edit Task -->
         <div class="section">
           <div class="section-head">
@@ -477,6 +507,33 @@
         <div class="field"><label for="pwdNew">新密碼（至少 8 碼）</label><input id="pwdNew" type="password" autocomplete="new-password"></div>
         <button class="btn btn-sm btn-ink" id="btnChangePassword" type="button">更新密碼</button>
       </div>
+    </div>
+  </dialog>
+
+  <!-- ==================== DIALOG 5: TASK DETAIL (RECORDS VIEW) ==================== -->
+  <dialog class="portal-dialog" id="taskDetailDialog" aria-labelledby="taskDetailTitle">
+    <div class="modal-head">
+      <span id="taskDetailTitle">作業詳情</span>
+      <button class="btn btn-xs" id="btnCloseTaskDetail" type="button">關閉</button>
+    </div>
+    <div class="modal-body" id="taskDetailBody"></div>
+    <div class="modal-foot">
+      <button class="btn btn-sm" id="btnTaskDetailViews" type="button">查看瀏覽名單</button>
+      <button class="btn btn-sm btn-primary hidden" id="btnTaskDetailSubmit" type="button">回報我已繳交</button>
+      <button class="btn btn-sm" id="btnTaskDetailOk" type="button">關閉</button>
+    </div>
+  </dialog>
+
+  <!-- ==================== DIALOG 6: PER-ITEM VIEW AUDIT LIST ==================== -->
+  <dialog class="portal-dialog" id="viewAuditDialog" aria-labelledby="viewAuditTitle">
+    <div class="modal-head">
+      <span id="viewAuditTitle">項目瀏覽紀錄明細</span>
+      <button class="btn btn-xs" id="btnCloseViewAudit" type="button">關閉</button>
+    </div>
+    <div class="modal-body" id="viewAuditBody"></div>
+    <div class="modal-foot">
+      <button class="btn btn-sm" id="btnCopyUnviewed" type="button">複製未瀏覽名單</button>
+      <button class="btn btn-sm btn-ink" id="btnViewAuditOk" type="button">關閉</button>
     </div>
   </dialog>
 

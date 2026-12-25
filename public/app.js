@@ -15,8 +15,12 @@ const state = {
   teamGroup: 'all',
   teamSearch: '',
   noticeSearch: '',
+  manageViewFilter: 'all',
   expandedTaskIds: new Set(),
+  expandedNoticeIds: new Set(),
   submittingTaskId: null,
+  detailTaskId: null,
+  auditContext: null,
   pollTimer: null,
   notifiedDesktopKeys: new Set(),
 };
@@ -83,6 +87,7 @@ async function withBusyButton(btn, busyLabel, fn) {
 }
 
 const roleLabel = (role) => (role === 'admin' ? '管理員' : role === 'leader' ? '團隊主管' : '一般同仁');
+const itemTypeLabel = (type) => (type === 'task' ? '作業' : type === 'announcement' ? '公告' : '常用連結');
 const levelBadge = (lv) =>
   lv === 'dept' ? '<span class="tag tag-dept">部門主管</span>' : lv === 'team' ? '<span class="tag tag-team">團隊主管</span>' : '<span class="tag tag-both">部門＋團隊</span>';
 const typeBadge = (t) =>
@@ -98,7 +103,149 @@ const autoReminderDialog = document.getElementById('autoReminderDialog');
 const submitTaskDialog = document.getElementById('submitTaskDialog');
 const notifDialog = document.getElementById('notifDialog');
 const settingsDialog = document.getElementById('settingsDialog');
-for (const d of [autoReminderDialog, submitTaskDialog, notifDialog, settingsDialog]) wireBackdrop(d);
+const taskDetailDialog = document.getElementById('taskDetailDialog');
+const viewAuditDialog = document.getElementById('viewAuditDialog');
+for (const d of [autoReminderDialog, submitTaskDialog, notifDialog, settingsDialog, taskDetailDialog, viewAuditDialog]) {
+  wireBackdrop(d);
+}
+
+/* ===== PER-ITEM VIEW TRACKING HELPERS ===== */
+function getItemViewSummary(itemType, itemId, targetMembers = null) {
+  const members = targetMembers || state.bootstrap?.members || [];
+  const views = (state.bootstrap?.views || []).filter((v) => v.itemType === itemType && v.itemId === itemId);
+  const viewByUser = new Map(views.map((v) => [v.userId, v]));
+  const viewed = [];
+  const unviewed = [];
+  for (const m of members) {
+    const v = viewByUser.get(m.id);
+    if (v) viewed.push({ member: m, view: v });
+    else unviewed.push(m);
+  }
+  viewed.sort((a, b) => String(b.view.lastViewedAt).localeCompare(String(a.view.lastViewedAt)));
+  const myView = state.bootstrap?.user ? viewByUser.get(state.bootstrap.user.id) || null : null;
+  return { viewed, unviewed, total: members.length, myView };
+}
+
+function upsertLocalView(view) {
+  if (!view || !state.bootstrap) return;
+  if (!Array.isArray(state.bootstrap.views)) state.bootstrap.views = [];
+  const idx = state.bootstrap.views.findIndex(
+    (v) => v.itemType === view.itemType && v.itemId === view.itemId && v.userId === view.userId
+  );
+  if (idx >= 0) state.bootstrap.views[idx] = view;
+  else state.bootstrap.views.unshift(view);
+}
+
+async function trackItemView(itemType, itemId, { silent = false } = {}) {
+  try {
+    const view = await api.recordView(itemType, itemId);
+    if (view) {
+      upsertLocalView(view);
+      renderApp();
+      if (!silent && view.viewCount === 1) {
+        showToast('已記錄你的瀏覽紀錄');
+      }
+    }
+    return view;
+  } catch {
+    return null;
+  }
+}
+
+function openViewAuditModal(itemType, itemId) {
+  if (!state.bootstrap) return;
+  const { members, tasks, announcements, links } = state.bootstrap;
+  let title = '';
+  let targetMembers = members;
+
+  if (itemType === 'task') {
+    const t = tasks.find((x) => x.id === itemId);
+    if (!t) return;
+    title = t.title;
+    const appSet = new Set(t.applicableUserIds);
+    targetMembers = members.filter((m) => appSet.has(m.id));
+  } else if (itemType === 'announcement') {
+    const a = announcements.find((x) => x.id === itemId);
+    if (!a) return;
+    title = a.title;
+  } else if (itemType === 'link') {
+    const l = links.find((x) => x.id === itemId);
+    if (!l) return;
+    title = l.title;
+  } else {
+    return;
+  }
+
+  const summary = getItemViewSummary(itemType, itemId, targetMembers);
+  const pct = summary.total ? Math.round((summary.viewed.length / summary.total) * 100) : 100;
+  state.auditContext = { itemType, itemId, title, summary };
+
+  document.getElementById('viewAuditTitle').textContent = `瀏覽紀錄明細（${itemTypeLabel(itemType)}）`;
+  document.getElementById('btnCopyUnviewed').classList.toggle('hidden', summary.unviewed.length === 0);
+
+  document.getElementById('viewAuditBody').innerHTML =
+    `<div class="mb-10">` +
+      `<div class="fw-bold">${esc(title)}</div>` +
+      `<div class="text-sm muted mt-4">已瀏覽 <strong class="mono">${summary.viewed.length}/${summary.total}</strong> 人（覆蓋率 <strong class="mono">${pct}%</strong>）</div>` +
+      `<div class="personal-bar-wrap"><progress class="prog-bar ${pct === 100 ? 'done' : pct >= 50 ? '' : 'warn'}" max="100" value="${pct}"></progress></div>` +
+    `</div>` +
+    `<div class="view-audit-section">` +
+      `<div class="text-sm fw-bold text-red">尚未瀏覽（${summary.unviewed.length} 人）</div>` +
+      (summary.unviewed.length
+        ? `<div class="chip-wrap">${summary.unviewed.map((m) => `<span class="chip missing">${esc(m.displayName)} <span class="text-xs muted">${esc(m.groupName)}</span></span>`).join('')}</div>`
+        : '<div class="text-sm text-green mt-4">太棒了，所有適用成員均已點擊瀏覽過此項目！</div>') +
+    `</div>` +
+    `<div class="view-audit-section">` +
+      `<div class="text-sm fw-bold text-green">已點擊瀏覽（${summary.viewed.length} 人）</div>` +
+      (summary.viewed.length
+        ? `<div class="view-log-list">${summary.viewed
+            .map(
+              ({ member: m, view: v }) =>
+                `<div class="view-log-row">` +
+                  `<div><strong>${esc(m.displayName)}</strong> <span class="text-xs muted">${esc(m.groupName)}</span></div>` +
+                  `<div class="text-xs muted mono">最近 ${esc(v.lastViewedAt)} · 共 ${v.viewCount} 次${v.viewCount > 1 ? `（首次 ${esc(v.firstViewedAt)}）` : ''}</div>` +
+                `</div>`
+            )
+            .join('')}</div>`
+        : '<div class="text-sm muted mt-4">目前尚無人點擊瀏覽紀錄。</div>') +
+    `</div>`;
+
+  viewAuditDialog.showModal();
+}
+
+async function openTaskDetailModal(taskId) {
+  if (!state.bootstrap) return;
+  const task = state.bootstrap.tasks.find((t) => t.id === taskId);
+  if (!task) return;
+  state.detailTaskId = taskId;
+
+  await trackItemView('task', taskId, { silent: true });
+
+  const mySub = task.submissions.find((s) => s.userId === state.bootstrap.user.id) || null;
+  const myStatus = mySub ? mySub.status : 'missing';
+  const urg = getUrgency(task.dueDate, myStatus === 'confirmed');
+  const appSet = new Set(task.applicableUserIds);
+  const targetMembers = state.bootstrap.members.filter((m) => appSet.has(m.id));
+  const viewSum = getItemViewSummary('task', taskId, targetMembers);
+
+  document.getElementById('taskDetailTitle').textContent = task.title;
+  document.getElementById('taskDetailBody').innerHTML =
+    `<div class="flex-row-sm mb-8">${typeBadge(task)}${levelBadge(task.trackerLevel)}<span class="tag tag-green">已記錄瀏覽（共 ${viewSum.myView?.viewCount || 1} 次）</span></div>` +
+    `<div class="text-sm mb-8"><strong>說明：</strong>${esc(task.desc || '無額外說明')}</div>` +
+    `<div class="text-sm mb-8"><strong>適用對象：</strong>${task.targetGroup === 'all' ? '全體成員' : esc(task.targetGroup)}</div>` +
+    `<div class="text-sm mb-8"><strong>截止時間：</strong><span class="mono">${esc(task.dueDate || '未定')}</span>（<span class="fw-bold ${urg.cls === 'red' ? 'text-red' : urg.cls === 'amber' ? 'text-amber' : ''}">${esc(urg.label)}</span>）</div>` +
+    `<div class="text-sm muted">目前全組瀏覽進度：<strong class="mono">${viewSum.viewed.length}/${viewSum.total}</strong> 人已點閱。</div>` +
+    (myStatus === 'rejected' && mySub?.rejectReason
+      ? `<div class="reject-callout">退回原因：${esc(mySub.rejectReason)}</div>`
+      : '');
+
+  const canSubmit = appSet.has(state.bootstrap.user.id) && myStatus !== 'confirmed';
+  const submitBtn = document.getElementById('btnTaskDetailSubmit');
+  submitBtn.classList.toggle('hidden', !canSubmit);
+  submitBtn.textContent = myStatus === 'pending' ? '更新備註' : myStatus === 'rejected' ? '重新回報繳交' : '回報我已繳交';
+
+  taskDetailDialog.showModal();
+}
 
 /* ===== PERSONAL REMINDER ENGINE (Auto Pop-up + Web Notification API) ===== */
 function getMyTasksDetailed() {
@@ -406,14 +553,21 @@ function renderMyTab(unreadCount) {
             ? `<button class="btn btn-sm" data-open-submit="${esc(t.id)}" type="button">更新備註</button>`
             : `<button class="btn btn-sm btn-primary" data-open-submit="${esc(t.id)}" type="button">${myStatus === 'rejected' ? '重新回報繳交' : '回報我已繳交'}</button>`;
 
+      const appSet = new Set(t.applicableUserIds);
+      const targetMembers = state.bootstrap.members.filter((m) => appSet.has(m.id));
+      const viewSum = getItemViewSummary('task', t.id, targetMembers);
+      const myViewBadge = viewSum.myView
+        ? `<span class="tag tag-slate" title="最近瀏覽：${esc(viewSum.myView.lastViewedAt)}">已瀏覽 ${viewSum.myView.viewCount}次</span>`
+        : '<span class="tag tag-amber">尚未檢視</span>';
+
       return (
         `<div class="my-task-card ${cardCls}">` +
           `<div class="flex-1">` +
             `<div class="flex-row-sm mb-4">` +
-              `${typeBadge(t)}${levelBadge(t.trackerLevel)}${statusBadge}` +
+              `${typeBadge(t)}${levelBadge(t.trackerLevel)}${statusBadge}${myViewBadge}` +
               (t.targetGroup !== 'all' ? `<span class="tag tag-slate">${esc(t.targetGroup)}專屬</span>` : '') +
             `</div>` +
-            `<div class="fw-bold">${esc(t.title)}</div>` +
+            `<button class="task-title-btn" data-view-task="${esc(t.id)}" type="button">${esc(t.title)}</button>` +
             `<div class="text-sm muted mt-4">${esc(t.desc || '無額外說明')}</div>` +
             `<div class="text-sm mt-4">` +
               `截止：<span class="mono fw-bold">${esc(t.dueDate || '未定')}</span> · ` +
@@ -424,7 +578,10 @@ function renderMyTab(unreadCount) {
               ? `<div class="reject-callout">退回原因：${esc(mySub.rejectReason)}</div>`
               : '') +
           `</div>` +
-          `<div class="my-task-actions">${actionBtn}</div>` +
+          `<div class="my-task-actions">` +
+            `<button class="btn btn-sm" data-view-task="${esc(t.id)}" type="button">檢視詳情</button>` +
+            `${actionBtn}` +
+          `</div>` +
         `</div>`
       );
     })
@@ -470,16 +627,20 @@ function renderTeamTab(isManager) {
     const barCls = !inc ? 'done' : pending.length ? 'warn' : '';
     const isExp = state.expandedTaskIds.has(t.id);
     const lbl = [missing.length ? `未交 ${missing.length} 人` : '', pending.length ? `待確認 ${pending.length} 人` : ''].filter(Boolean).join(' · ');
+    const viewSum = getItemViewSummary('task', t.id, scopeMembers);
 
     rows.push(
       `<tr>` +
         `<td data-label="類型／對象"><div class="td-content">${typeBadge(t)}<div class="text-xs muted mt-4">${t.targetGroup === 'all' ? '全體' : esc(t.targetGroup)}</div></div></td>` +
         `<td data-label="追蹤層級"><div class="td-content">${levelBadge(t.trackerLevel)}</div></td>` +
-        `<td data-label="作業名稱"><div class="td-content"><strong>${esc(t.title)}</strong><div class="text-xs muted">${esc(t.desc)}</div></div></td>` +
+        `<td data-label="作業名稱"><div class="td-content"><button class="task-title-btn" data-view-task="${esc(t.id)}" type="button">${esc(t.title)}</button><div class="text-xs muted">${esc(t.desc)}</div></div></td>` +
         `<td data-label="截止時間"><div class="td-content"><div class="mono text-sm">${esc(t.dueDate || '未定')}</div><div class="text-xs fw-bold ${urg.cls === 'red' ? 'text-red' : urg.cls === 'amber' ? 'text-amber' : ''}">${esc(urg.label)}</div></div></td>` +
         `<td data-label="繳交進度"><div class="td-content">` +
           `<div class="prog-line"><progress class="prog-bar ${barCls}" max="100" value="${pct}"></progress><span class="prog-nums">${confirmed.length}/${scopeMembers.length}</span></div>` +
-          (lbl ? `<button class="expand-link" data-expand-team="${esc(t.id)}" type="button">${lbl} ${isExp ? '▴' : '▾'}</button>` : '<div class="expand-link ok">全員已確認</div>') +
+          `<div class="flex-row-sm mt-4">` +
+            (lbl ? `<button class="expand-link" data-expand-team="${esc(t.id)}" type="button">${lbl} ${isExp ? '▴' : '▾'}</button>` : '<span class="expand-link ok">全員已確認</span>') +
+            `<button class="view-stat-btn" data-open-audit="task" data-audit-id="${esc(t.id)}" type="button">已瀏覽 ${viewSum.viewed.length}/${viewSum.total}</button>` +
+          `</div>` +
         `</div></td>` +
         `<td data-label="操作" class="nowrap"><div class="td-content">` +
           (isManager && inc
@@ -516,16 +677,26 @@ function renderNoticesTab(announcements) {
     ? list
         .map((n) => {
           const catCls = n.category === '重要' ? 'tag-red' : n.category === '行政' ? 'tag-amber' : 'tag-routine';
+          const viewSum = getItemViewSummary('announcement', n.id);
+          const isReadByMe = Boolean(viewSum.myView);
+          const isExpanded = state.expandedNoticeIds.has(n.id);
           return (
             `<article class="notice-item ${n.pinned ? 'pinned' : ''}">` +
-              `<div class="notice-meta">` +
-                (n.pinned ? '<span class="tag tag-dept">置頂</span>' : '') +
-                `<span class="tag ${catCls}">${esc(n.category)}</span>` +
-                `<span class="mono">${esc(n.date)}</span>` +
-                `<span>發布：${esc(n.author)}</span>` +
+              `<div class="flex-between mb-4">` +
+                `<div class="notice-meta">` +
+                  (n.pinned ? '<span class="tag tag-dept">置頂</span>' : '') +
+                  `<span class="tag ${catCls}">${esc(n.category)}</span>` +
+                  (isReadByMe ? `<span class="tag tag-green">已讀（${esc(viewSum.myView.lastViewedAt)}）</span>` : '<span class="tag tag-amber">未讀</span>') +
+                  `<span class="mono">${esc(n.date)}</span>` +
+                  `<span>發布：${esc(n.author)}</span>` +
+                `</div>` +
+                `<div class="flex-row-sm">` +
+                  `<button class="view-stat-btn" data-open-audit="announcement" data-audit-id="${esc(n.id)}" type="button">已瀏覽 ${viewSum.viewed.length}/${viewSum.total}</button>` +
+                  `<button class="btn btn-xs ${isReadByMe ? '' : 'btn-primary'}" data-read-announcement="${esc(n.id)}" type="button">${isExpanded ? '收合' : isReadByMe ? '展開全文' : '點擊閱讀並記錄'}</button>` +
+                `</div>` +
               `</div>` +
               `<div class="notice-title">${esc(n.title)}</div>` +
-              `<div class="notice-body">${esc(n.content)}</div>` +
+              `<div class="notice-body ${isExpanded ? '' : 'notice-preview'}">${esc(n.content)}</div>` +
             `</article>`
           );
         })
@@ -539,19 +710,30 @@ function renderLinksTab(links) {
     ? links
         .map((l) => {
           const href = sanitizeUrl(l.url) ?? '#';
-          if (href === '#') {
-            return (
-              `<div class="link-card link-card--placeholder">` +
-                `<div class="link-type">${esc(lMap[l.type] || 'LINK')}</div>` +
-                `<div><div class="fw-bold">${esc(l.title)} <span class="tag tag-slate">尚未設定</span></div><div class="text-sm muted">${esc(l.subtitle)}</div></div>` +
-              `</div>`
-            );
-          }
+          const viewSum = getItemViewSummary('link', l.id);
+          const myStatus = viewSum.myView
+            ? `<span class="text-xs text-green fw-bold">你已點閱 ${viewSum.myView.viewCount} 次</span>`
+            : '<span class="text-xs muted">你尚未點閱</span>';
+
+          const cardMain =
+            href === '#'
+              ? `<button class="link-card link-card--placeholder" data-click-link="${esc(l.id)}" type="button">` +
+                  `<div class="link-type">${esc(lMap[l.type] || 'LINK')}</div>` +
+                  `<div><div class="fw-bold">${esc(l.title)} <span class="tag tag-slate">尚未設定</span></div><div class="text-sm muted">${esc(l.subtitle)}</div></div>` +
+                `</button>`
+              : `<a class="link-card" data-click-link="${esc(l.id)}" href="${esc(href)}" target="_blank" rel="noopener noreferrer">` +
+                  `<div class="link-type">${esc(lMap[l.type] || 'LINK')}</div>` +
+                  `<div><div class="fw-bold">${esc(l.title)}</div><div class="text-sm muted">${esc(l.subtitle)}</div></div>` +
+                `</a>`;
+
           return (
-            `<a class="link-card" href="${esc(href)}" target="_blank" rel="noopener noreferrer">` +
-              `<div class="link-type">${esc(lMap[l.type] || 'LINK')}</div>` +
-              `<div><div class="fw-bold">${esc(l.title)}</div><div class="text-sm muted">${esc(l.subtitle)}</div></div>` +
-            `</a>`
+            `<div class="link-card-wrap">` +
+              cardMain +
+              `<div class="link-card-footer">` +
+                myStatus +
+                `<button class="view-stat-btn" data-open-audit="link" data-audit-id="${esc(l.id)}" type="button">已瀏覽 ${viewSum.viewed.length}/${viewSum.total}</button>` +
+              `</div>` +
+            `</div>`
           );
         })
         .join('')
@@ -559,7 +741,7 @@ function renderLinksTab(links) {
 }
 
 function renderManageTab() {
-  const { user, members, tasks, allUsers } = state.bootstrap;
+  const { user, members, tasks, announcements, links, allUsers } = state.bootstrap;
   const memberMap = new Map(members.map((m) => [m.id, m]));
   const pendingItems = [];
 
@@ -592,6 +774,42 @@ function renderManageTab() {
         )
         .join('')
     : '<div class="text-sm muted">目前沒有待審核的繳交回報。</div>';
+
+  // Per-item view coverage table
+  const coverageRows = [];
+  const pushRow = (type, id, title, targetMembers) => {
+    if (state.manageViewFilter !== 'all' && state.manageViewFilter !== type) return;
+    const sum = getItemViewSummary(type, id, targetMembers);
+    const pct = sum.total ? Math.round((sum.viewed.length / sum.total) * 100) : 100;
+    const barCls = pct === 100 ? 'done' : pct >= 50 ? '' : 'warn';
+    const typeTag =
+      type === 'task'
+        ? '<span class="tag tag-routine">作業</span>'
+        : type === 'announcement'
+          ? '<span class="tag tag-amber">公告</span>'
+          : '<span class="tag tag-slate">連結</span>';
+    coverageRows.push(
+      `<tr>` +
+        `<td data-label="類型"><div class="td-content">${typeTag}</div></td>` +
+        `<td data-label="清單項目"><div class="td-content"><strong>${esc(title)}</strong></div></td>` +
+        `<td data-label="已瀏覽人數"><div class="td-content mono">${sum.viewed.length}/${sum.total} 人（未看 ${sum.unviewed.length}）</div></td>` +
+        `<td data-label="覆蓋率"><div class="td-content"><div class="prog-line"><progress class="prog-bar ${barCls}" max="100" value="${pct}"></progress><span class="prog-nums">${pct}%</span></div></div></td>` +
+        `<td data-label="操作" class="nowrap"><div class="td-content"><button class="btn btn-xs" data-open-audit="${type}" data-audit-id="${esc(id)}" type="button">查看誰看過</button></div></td>` +
+      `</tr>`
+    );
+  };
+
+  for (const t of tasks) {
+    const appSet = new Set(t.applicableUserIds);
+    const targetMembers = members.filter((m) => appSet.has(m.id) && (user.role === 'admin' || m.groupName === user.groupName));
+    pushRow('task', t.id, t.title, targetMembers);
+  }
+  const visibleMembers = user.role === 'admin' ? members : members.filter((m) => m.groupName === user.groupName);
+  for (const a of announcements) pushRow('announcement', a.id, a.title, visibleMembers);
+  for (const l of links) pushRow('link', l.id, l.title, visibleMembers);
+
+  document.getElementById('manageViewsTbody').innerHTML =
+    coverageRows.join('') || '<tr><td colspan="5"><div class="empty-state">目前沒有可追蹤的清單項目。</div></td></tr>';
 
   if (user.role === 'admin' && Array.isArray(allUsers)) {
     document.getElementById('adminUserTbody').innerHTML = allUsers
@@ -1090,6 +1308,84 @@ document.getElementById('adminUserTbody').addEventListener('click', async (e) =>
     showToast('帳號狀態已更新');
   } catch (err) {
     showToast(err.message);
+  }
+});
+
+/* ===== VIEW TRACKING & AUDIT MODALS ===== */
+document.getElementById('appShell').addEventListener('click', async (e) => {
+  const auditBtn = e.target.closest('[data-open-audit]');
+  if (auditBtn) {
+    openViewAuditModal(auditBtn.dataset.openAudit, auditBtn.dataset.auditId);
+    return;
+  }
+
+  const taskBtn = e.target.closest('[data-view-task]');
+  if (taskBtn) {
+    await openTaskDetailModal(taskBtn.dataset.viewTask);
+    return;
+  }
+
+  const noticeBtn = e.target.closest('[data-read-announcement]');
+  if (noticeBtn) {
+    const id = noticeBtn.dataset.readAnnouncement;
+    if (state.expandedNoticeIds.has(id)) {
+      state.expandedNoticeIds.delete(id);
+      renderApp();
+    } else {
+      state.expandedNoticeIds.add(id);
+      const view = await trackItemView('announcement', id, { silent: true });
+      if (!view) renderApp();
+      else showToast(view.viewCount === 1 ? '已記錄你閱讀此公告' : `已更新閱讀紀錄（共 ${view.viewCount} 次）`);
+    }
+    return;
+  }
+
+  const linkEl = e.target.closest('[data-click-link]');
+  if (linkEl) {
+    const id = linkEl.dataset.clickLink;
+    const isPlaceholder = linkEl.tagName === 'BUTTON';
+    const view = await trackItemView('link', id, { silent: true });
+    if (isPlaceholder) {
+      showToast('已記錄點閱（此連結尚未設定實際網址）');
+    } else if (view && view.viewCount === 1) {
+      showToast('已記錄你的連結點閱');
+    }
+  }
+});
+
+document.querySelectorAll('[data-view-filter]').forEach((b) => {
+  b.addEventListener('click', () => {
+    state.manageViewFilter = b.dataset.viewFilter;
+    document.querySelectorAll('[data-view-filter]').forEach((x) => x.classList.toggle('active', x === b));
+    if (state.bootstrap) renderManageTab();
+  });
+});
+
+document.getElementById('btnCloseTaskDetail').addEventListener('click', () => taskDetailDialog.close());
+document.getElementById('btnTaskDetailOk').addEventListener('click', () => taskDetailDialog.close());
+document.getElementById('btnTaskDetailViews').addEventListener('click', () => {
+  const tid = state.detailTaskId;
+  taskDetailDialog.close();
+  if (tid) openViewAuditModal('task', tid);
+});
+document.getElementById('btnTaskDetailSubmit').addEventListener('click', () => {
+  const tid = state.detailTaskId;
+  taskDetailDialog.close();
+  if (tid) openSubmitDialog(tid);
+});
+
+document.getElementById('btnCloseViewAudit').addEventListener('click', () => viewAuditDialog.close());
+document.getElementById('btnViewAuditOk').addEventListener('click', () => viewAuditDialog.close());
+document.getElementById('btnCopyUnviewed').addEventListener('click', async () => {
+  const ctx = state.auditContext;
+  if (!ctx || !ctx.summary.unviewed.length) return;
+  const names = ctx.summary.unviewed.map((m) => `${m.displayName}（${m.groupName}）`).join('、');
+  const text = `【尚未瀏覽名單】${itemTypeLabel(ctx.itemType)}「${ctx.title}」\n尚未點閱（${ctx.summary.unviewed.length} 人）：${names}`;
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('已複製尚未瀏覽名單！');
+  } catch {
+    showToast(`尚未瀏覽：${names}`);
   }
 });
 
