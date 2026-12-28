@@ -2,9 +2,11 @@
  * DT首頁 內網線上版前端應用邏輯 (public/app.js)
  * 個人化作業追蹤、自動跳出提醒視窗、Web Notification API 與 RBAC 審核管理。
  */
-import { PortalApiClient, sanitizeUrl, todayDate } from './api.js';
+(() => {
+  'use strict';
+  const { PortalApiClient, sanitizeUrl, todayDate } = globalThis.DTPortalApi;
 
-const api = new PortalApiClient();
+  const api = new PortalApiClient();
 
 const state = {
   bootstrap: null,
@@ -1734,7 +1736,10 @@ document.getElementById('editContentForm').addEventListener('submit', async (e) 
     document.getElementById('btnResetDemo').classList.add('hidden');
   } else {
     strip.classList.add('mode-strip--demo');
-    stripText.textContent = 'GitHub Pages 線上體驗模式｜無外網後端時自動以本機儲存模擬；內網部署請執行 npm start 或 Docker';
+    stripText.textContent =
+      globalThis.location?.protocol === 'file:'
+        ? '本地離線單機模式（直接開啟 index.html）｜資料存於本機瀏覽器；多人同步請雙擊「啟動本地伺服器.bat」'
+        : 'GitHub Pages 線上體驗模式｜無外網後端時自動以本機儲存模擬；內網部署請執行 npm start 或 Docker';
     document.getElementById('demoAccountsBox').classList.remove('hidden');
     document.getElementById('btnResetDemo').classList.remove('hidden');
   }
@@ -1745,4 +1750,5 @@ document.getElementById('editContentForm').addEventListener('submit', async (e) 
   } else {
     enterLoginView();
   }
+})();
 })();

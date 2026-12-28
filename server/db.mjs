@@ -4,9 +4,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import vm from 'node:vm';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword } from './auth.mjs';
-import { DEPT_NAME, generateTechDeptRoster } from '../public/roster.js';
+
+function loadSharedRoster() {
+  const rosterPath = path.resolve(import.meta.dirname, '../public/roster.js');
+  const code = fs.readFileSync(rosterPath, 'utf8');
+  const sandbox = {};
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(code, sandbox, { filename: 'roster.js' });
+  return sandbox.DTPortalRoster;
+}
+
+const { DEPT_NAME, generateTechDeptRoster } = loadSharedRoster();
 
 export function pad2(n) {
   return String(n).padStart(2, '0');
@@ -203,7 +214,7 @@ function seedInitialData(db, adminInitPassword) {
     insertSetting.run('deptName', DEPT_NAME);
     insertSetting.run('subtitle', '技術部 6 Group・30 組｜個人化作業追蹤・自動提醒・公司內網入口');
     insertSetting.run('updatedBy', '技術部行政窗口');
-    insertSetting.run('version', '1.5.1');
+    insertSetting.run('version', '1.6.0');
 
     const insertUser = db.prepare(`
       INSERT INTO users (id, username, display_name, group_name, team_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)

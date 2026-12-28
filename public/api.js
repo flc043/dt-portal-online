@@ -4,208 +4,236 @@
  * - GitHub Pages 線上體驗模式：偵測無後端時自動啟用本機模擬，供線上操作與展示
  */
 
-import { DEPT_NAME, generateTechDeptRoster } from './roster.js';
+(() => {
+  'use strict';
 
-const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_5_1';
-const DEMO_SESSION_KEY = 'dt_portal_online_demo_uid_v1';
+  const { DEPT_NAME, generateTechDeptRoster } = globalThis.DTPortalRoster;
 
-const pad2 = (n) => String(n).padStart(2, '0');
-export const nowTimestamp = (offsetHours = 0) => {
-  const d = new Date(Date.now() + offsetHours * 36e5);
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-};
-export const todayDate = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-};
-export const sanitizeUrl = (url) => {
-  const cleaned = String(url ?? '').replace(/[\u0000-\u001f\u007f]+/g, '').trim();
-  if (!cleaned || cleaned === '#') return '#';
-  if (cleaned.startsWith('//')) return null;
-  const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(cleaned);
-  if (m) return ['http', 'https', 'mailto', 'file'].includes(m[1].toLowerCase()) ? cleaned : null;
-  return cleaned.includes(':') ? null : cleaned;
-};
+  const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_6';
+  const DEMO_SESSION_KEY = 'dt_portal_online_demo_uid_v1';
+  let memoryDemoDb = null;
+  let memorySessionUid = null;
 
-const uid = (p) => `${p}_${(globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)).replace(/-/g, '').slice(0, 10)}`;
-
-function createDemoSeed() {
-  const now = nowTimestamp();
-  const users = generateTechDeptRoster().map((u) => ({
-    ...u,
-    demoPass: u.role === 'admin' ? 'Admin@2026' : 'Member@2026',
-    active: true,
-    notifyPopup: true,
-    notifyDesktop: true,
-    remindDays: 3,
-    createdAt: now,
-  }));
-  return {
-    settings: {
-      deptName: DEPT_NAME,
-      subtitle: '技術部 6 Group・30 組｜個人化作業追蹤・自動提醒・公司內網入口',
-      updatedBy: '技術部行政窗口',
-      version: '1.5.1',
-    },
-    users,
-    tasks: [
-      {
-        id: 't01', title: '每月工時表核對', desc: '確認加班與請假紀錄無誤後送出', taskType: 'routine', cycle: '每月',
-        trackerLevel: 'dept', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(16), trackMissing: true, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
-        submissions: [
-          { userId: 'u_admin', status: 'confirmed', note: '已確認', rejectReason: '', submittedAt: now },
-          { userId: 'u_wang', status: 'confirmed', note: '技術group 1 第1組工時已核對', rejectReason: '', submittedAt: now },
-          { userId: 'u_chen', status: 'pending', note: '已完成核對，請審核', rejectReason: '', submittedAt: now },
-          { userId: 'u_wu', status: 'confirmed', note: 'OK', rejectReason: '', submittedAt: now },
-        ],
-      },
-      {
-        id: 't02', title: '年底資訊安全宣導測驗', desc: '完成公司內網資安宣導測驗並保留完成編號', taskType: 'once', cycle: '單次',
-        trackerLevel: 'both', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(-18), trackMissing: true, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
-        submissions: [
-          { userId: 'u_admin', status: 'confirmed', note: '測驗 100 分', rejectReason: '', submittedAt: now },
-          { userId: 'u_wang', status: 'confirmed', note: '完成編號 #A8821', rejectReason: '', submittedAt: now },
-          { userId: 'u_chang', status: 'rejected', note: '已補考', rejectReason: '截圖未包含個人工號，請重新確認並回報', submittedAt: now },
-        ],
-      },
-      {
-        id: 't03', title: '每週工作週報', desc: '於內網週報區填寫本週進度與下週重點', taskType: 'routine', cycle: '每週',
-        trackerLevel: 'team', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(42), trackMissing: true, createdBy: 'u_wang', createdAt: now, updatedAt: '', updatedBy: '',
-        submissions: [
-          { userId: 'u_admin', status: 'confirmed', note: '', rejectReason: '', submittedAt: now },
-          { userId: 'u_wang', status: 'confirmed', note: '', rejectReason: '', submittedAt: now },
-          { userId: 'u_wu', status: 'pending', note: '已上傳至週報夾', rejectReason: '', submittedAt: now },
-        ],
-      },
-      {
-        id: 't04', title: '技術group 2 第1組設備校驗紀錄', desc: '確認技術group 2 第1組測試機台標籤與校驗日期', taskType: 'once', cycle: '單次',
-        trackerLevel: 'team', targetGroup: '技術group 2', targetTeam: '第1組', dueDate: nowTimestamp(96), trackMissing: true, createdBy: 'u_chang', createdAt: now, updatedAt: '', updatedBy: '',
-        submissions: [],
-      },
-      {
-        id: 't05', title: '部門設備盤點表', desc: '核對配發筆電與資產編號', taskType: 'routine', cycle: '每季',
-        trackerLevel: 'dept', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(168), trackMissing: false, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
-        submissions: ['u_admin', 'u_wang', 'u_chen', 'u_chang', 'u_lee', 'u_wu'].map((id) => ({
-          userId: id, status: 'confirmed', note: '', rejectReason: '', submittedAt: now,
-        })),
-      },
-    ],
-    notifications: [
-      { id: 'n01', userId: 'u_lee', type: 'chase', title: '主管催繳提醒：年底資訊安全宣導測驗', body: '此項單次作業已超過截止時間，請盡速完成並於系統點選「回報已繳交」。', taskId: 't02', isRead: false, createdAt: now },
-      { id: 'n02', userId: 'u_chang', type: 'rejected', title: '作業退回重交：年底資訊安全宣導測驗', body: '退回原因：截圖未包含個人工號，請重新確認並回報。', taskId: 't02', isRead: false, createdAt: now },
-      { id: 'n03', userId: 'u_admin', type: 'review', title: '待審核通知：2 筆同仁已回報繳交', body: '陳大華（每月工時表核對）、吳佩珊（每週工作週報）已回報完成，等待核准。', taskId: 't01', isRead: false, createdAt: now },
-    ],
-    announcements: [
-      { id: 'a01', title: '技術部內網線上版啟用說明', content: '即日起請使用個人內網帳號登入，系統將自動追蹤個人待辦作業，並在到期前自動跳出通知提醒。', category: '重要', pinned: true, author: '技術部行政窗口', date: todayDate(), updatedAt: '', updatedBy: '' },
-      { id: 'a02', title: '部門週會簡報格式更新', content: '自本週起統一使用新版週報公版，請各 Group 與各組於每週五前完成回報。', category: '例行', pinned: false, author: '部門主管', date: todayDate(), updatedAt: '', updatedBy: '' },
-    ],
-    links: [
-      { id: 'l01', title: '部門共用檔案入口', subtitle: '公司內網檔案伺服器', type: 'folder', url: '#', updatedAt: '', updatedBy: '' },
-      { id: 'l02', title: '週報簡報公版', subtitle: '最新部門公版範本', type: 'ppt', url: '#', updatedAt: '', updatedBy: '' },
-      { id: 'l03', title: '資安宣導教材與 SOP', subtitle: '內網知識庫文件', type: 'pdf', url: '#', updatedAt: '', updatedBy: '' },
-    ],
-    views: [
-      { itemType: 'task', itemId: 't01', userId: 'u_admin', firstViewedAt: now, lastViewedAt: now, viewCount: 2 },
-      { itemType: 'task', itemId: 't01', userId: 'u_wang', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
-      { itemType: 'task', itemId: 't01', userId: 'u_chen', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
-      { itemType: 'task', itemId: 't01', userId: 'u_wu', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
-      { itemType: 'task', itemId: 't02', userId: 'u_admin', firstViewedAt: now, lastViewedAt: now, viewCount: 2 },
-      { itemType: 'task', itemId: 't02', userId: 'u_wang', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
-      { itemType: 'task', itemId: 't02', userId: 'u_chang', firstViewedAt: now, lastViewedAt: now, viewCount: 2 },
-      { itemType: 'announcement', itemId: 'a01', userId: 'u_admin', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
-      { itemType: 'announcement', itemId: 'a01', userId: 'u_wang', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
-      { itemType: 'announcement', itemId: 'a01', userId: 'u_wu', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
-      { itemType: 'link', itemId: 'l01', userId: 'u_admin', firstViewedAt: now, lastViewedAt: now, viewCount: 3 },
-      { itemType: 'link', itemId: 'l01', userId: 'u_wang', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
-    ],
-  };
-}
-
-function loadDemoDb() {
-  try {
-    const raw = localStorage.getItem(DEMO_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed.views)) parsed.views = [];
-      return parsed;
-    }
-  } catch {
-    // ignore
-  }
-  const seed = createDemoSeed();
-  saveDemoDb(seed);
-  return seed;
-}
-
-function saveDemoDb(db) {
-  try {
-    localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(db));
-  } catch {
-    // ignore
-  }
-}
-
-function stripDemoUser(u) {
-  const { demoPass, ...pub } = u;
-  return pub;
-}
-
-function buildDemoBootstrap(db, userId) {
-  const rawUser = db.users.find((u) => u.id === userId && u.active);
-  if (!rawUser) return null;
-  const activeMembers = db.users.filter((u) => u.active).map(stripDemoUser);
-  const activeIdSet = new Set(activeMembers.map((m) => m.id));
-  const tasks = db.tasks.map((t) => {
-    const tTeam = t.targetTeam || 'all';
-    return {
-      ...t,
-      targetTeam: tTeam,
-      applicableUserIds: activeMembers
-        .filter((u) => (t.targetGroup === 'all' || u.groupName === t.targetGroup) && (tTeam === 'all' || u.teamName === tTeam))
-        .map((u) => u.id),
-    };
-  });
-  const payload = {
-    mode: 'demo',
-    user: stripDemoUser(rawUser),
-    csrfToken: 'demo',
-    settings: db.settings,
-    members: activeMembers,
-    tasks,
-    notifications: db.notifications.filter((n) => n.userId === rawUser.id),
-    announcements: db.announcements,
-    links: db.links,
-    views: (db.views || []).filter((v) => activeIdSet.has(v.userId)),
-  };
-  if (rawUser.role === 'admin') {
-    payload.allUsers = db.users.map(stripDemoUser);
-  }
-  return payload;
-}
-
-export class PortalApiClient {
-  constructor() {
-    this.mode = 'detecting'; // 'server' | 'demo'
-    this.csrfToken = '';
-  }
-
-  async detectMode() {
+  const getSessionUid = () => {
     try {
-      const res = await fetch('/api/health', { cache: 'no-store' });
-      const ct = res.headers.get('content-type') || '';
-      if (res.ok && ct.includes('application/json')) {
-        const data = await res.json();
-        if (data?.ok && data?.mode === 'server') {
-          this.mode = 'server';
-          return 'server';
-        }
+      return sessionStorage.getItem(DEMO_SESSION_KEY) || memorySessionUid;
+    } catch {
+      return memorySessionUid;
+    }
+  };
+  const setSessionUid = (uidVal) => {
+    memorySessionUid = uidVal;
+    try {
+      if (uidVal) sessionStorage.setItem(DEMO_SESSION_KEY, uidVal);
+      else sessionStorage.removeItem(DEMO_SESSION_KEY);
+    } catch {
+      // ignore restricted file:// storage
+    }
+  };
+
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const nowTimestamp = (offsetHours = 0) => {
+    const d = new Date(Date.now() + offsetHours * 36e5);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  };
+  const todayDate = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  };
+  const sanitizeUrl = (url) => {
+    const cleaned = String(url ?? '').replace(/[\u0000-\u001f\u007f]+/g, '').trim();
+    if (!cleaned || cleaned === '#') return '#';
+    if (cleaned.startsWith('//')) return null;
+    const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(cleaned);
+    if (m) return ['http', 'https', 'mailto', 'file'].includes(m[1].toLowerCase()) ? cleaned : null;
+    return cleaned.includes(':') ? null : cleaned;
+  };
+
+  const uid = (p) => `${p}_${(globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)).replace(/-/g, '').slice(0, 10)}`;
+
+  function createDemoSeed() {
+    const now = nowTimestamp();
+    const users = generateTechDeptRoster().map((u) => ({
+      ...u,
+      demoPass: u.role === 'admin' ? 'Admin@2026' : 'Member@2026',
+      active: true,
+      notifyPopup: true,
+      notifyDesktop: true,
+      remindDays: 3,
+      createdAt: now,
+    }));
+    return {
+      settings: {
+        deptName: DEPT_NAME,
+        subtitle: '技術部 6 Group・30 組｜個人化作業追蹤・自動提醒・公司內網入口',
+        updatedBy: '技術部行政窗口',
+        version: '1.6.0',
+      },
+      users,
+      tasks: [
+        {
+          id: 't01', title: '每月工時表核對', desc: '確認加班與請假紀錄無誤後送出', taskType: 'routine', cycle: '每月',
+          trackerLevel: 'dept', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(16), trackMissing: true, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
+          submissions: [
+            { userId: 'u_admin', status: 'confirmed', note: '已確認', rejectReason: '', submittedAt: now },
+            { userId: 'u_wang', status: 'confirmed', note: '技術group 1 第1組工時已核對', rejectReason: '', submittedAt: now },
+            { userId: 'u_chen', status: 'pending', note: '已完成核對，請審核', rejectReason: '', submittedAt: now },
+            { userId: 'u_wu', status: 'confirmed', note: 'OK', rejectReason: '', submittedAt: now },
+          ],
+        },
+        {
+          id: 't02', title: '年底資訊安全宣導測驗', desc: '完成公司內網資安宣導測驗並保留完成編號', taskType: 'once', cycle: '單次',
+          trackerLevel: 'both', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(-18), trackMissing: true, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
+          submissions: [
+            { userId: 'u_admin', status: 'confirmed', note: '測驗 100 分', rejectReason: '', submittedAt: now },
+            { userId: 'u_wang', status: 'confirmed', note: '完成編號 #A8821', rejectReason: '', submittedAt: now },
+            { userId: 'u_chang', status: 'rejected', note: '已補考', rejectReason: '截圖未包含個人工號，請重新確認並回報', submittedAt: now },
+          ],
+        },
+        {
+          id: 't03', title: '每週工作週報', desc: '於內網週報區填寫本週進度與下週重點', taskType: 'routine', cycle: '每週',
+          trackerLevel: 'team', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(42), trackMissing: true, createdBy: 'u_wang', createdAt: now, updatedAt: '', updatedBy: '',
+          submissions: [
+            { userId: 'u_admin', status: 'confirmed', note: '', rejectReason: '', submittedAt: now },
+            { userId: 'u_wang', status: 'confirmed', note: '', rejectReason: '', submittedAt: now },
+            { userId: 'u_wu', status: 'pending', note: '已上傳至週報夾', rejectReason: '', submittedAt: now },
+          ],
+        },
+        {
+          id: 't04', title: '技術group 2 第1組設備校驗紀錄', desc: '確認技術group 2 第1組測試機台標籤與校驗日期', taskType: 'once', cycle: '單次',
+          trackerLevel: 'team', targetGroup: '技術group 2', targetTeam: '第1組', dueDate: nowTimestamp(96), trackMissing: true, createdBy: 'u_chang', createdAt: now, updatedAt: '', updatedBy: '',
+          submissions: [],
+        },
+        {
+          id: 't05', title: '部門設備盤點表', desc: '核對配發筆電與資產編號', taskType: 'routine', cycle: '每季',
+          trackerLevel: 'dept', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(168), trackMissing: false, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
+          submissions: ['u_admin', 'u_wang', 'u_chen', 'u_chang', 'u_lee', 'u_wu'].map((id) => ({
+            userId: id, status: 'confirmed', note: '', rejectReason: '', submittedAt: now,
+          })),
+        },
+      ],
+      notifications: [
+        { id: 'n01', userId: 'u_lee', type: 'chase', title: '主管催繳提醒：年底資訊安全宣導測驗', body: '此項單次作業已超過截止時間，請盡速完成並於系統點選「回報已繳交」。', taskId: 't02', isRead: false, createdAt: now },
+        { id: 'n02', userId: 'u_chang', type: 'rejected', title: '作業退回重交：年底資訊安全宣導測驗', body: '退回原因：截圖未包含個人工號，請重新確認並回報。', taskId: 't02', isRead: false, createdAt: now },
+        { id: 'n03', userId: 'u_admin', type: 'review', title: '待審核通知：2 筆同仁已回報繳交', body: '陳大華（每月工時表核對）、吳佩珊（每週工作週報）已回報完成，等待核准。', taskId: 't01', isRead: false, createdAt: now },
+      ],
+      announcements: [
+        { id: 'a01', title: '技術部內網線上版啟用說明', content: '即日起請使用個人內網帳號登入，系統將自動追蹤個人待辦作業，並在到期前自動跳出通知提醒。', category: '重要', pinned: true, author: '技術部行政窗口', date: todayDate(), updatedAt: '', updatedBy: '' },
+        { id: 'a02', title: '部門週會簡報格式更新', content: '自本週起統一使用新版週報公版，請各 Group 與各組於每週五前完成回報。', category: '例行', pinned: false, author: '部門主管', date: todayDate(), updatedAt: '', updatedBy: '' },
+      ],
+      links: [
+        { id: 'l01', title: '部門共用檔案入口', subtitle: '公司內網檔案伺服器', type: 'folder', url: '#', updatedAt: '', updatedBy: '' },
+        { id: 'l02', title: '週報簡報公版', subtitle: '最新部門公版範本', type: 'ppt', url: '#', updatedAt: '', updatedBy: '' },
+        { id: 'l03', title: '資安宣導教材與 SOP', subtitle: '內網知識庫文件', type: 'pdf', url: '#', updatedAt: '', updatedBy: '' },
+      ],
+      views: [
+        { itemType: 'task', itemId: 't01', userId: 'u_admin', firstViewedAt: now, lastViewedAt: now, viewCount: 2 },
+        { itemType: 'task', itemId: 't01', userId: 'u_wang', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
+        { itemType: 'task', itemId: 't01', userId: 'u_chen', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
+        { itemType: 'task', itemId: 't01', userId: 'u_wu', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
+        { itemType: 'task', itemId: 't02', userId: 'u_admin', firstViewedAt: now, lastViewedAt: now, viewCount: 2 },
+        { itemType: 'task', itemId: 't02', userId: 'u_wang', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
+        { itemType: 'task', itemId: 't02', userId: 'u_chang', firstViewedAt: now, lastViewedAt: now, viewCount: 2 },
+        { itemType: 'announcement', itemId: 'a01', userId: 'u_admin', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
+        { itemType: 'announcement', itemId: 'a01', userId: 'u_wang', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
+        { itemType: 'announcement', itemId: 'a01', userId: 'u_wu', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
+        { itemType: 'link', itemId: 'l01', userId: 'u_admin', firstViewedAt: now, lastViewedAt: now, viewCount: 3 },
+        { itemType: 'link', itemId: 'l01', userId: 'u_wang', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
+      ],
+    };
+  }
+
+  function loadDemoDb() {
+    try {
+      const raw = localStorage.getItem(DEMO_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed.views)) parsed.views = [];
+        memoryDemoDb = parsed;
+        return parsed;
       }
     } catch {
-      // Fall back to GitHub Pages static demo mode
+      if (memoryDemoDb) return memoryDemoDb;
     }
-    this.mode = 'demo';
-    return 'demo';
+    const seed = createDemoSeed();
+    saveDemoDb(seed);
+    return seed;
   }
+
+  function saveDemoDb(db) {
+    memoryDemoDb = db;
+    try {
+      localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(db));
+    } catch {
+      // ignore restricted file:// storage
+    }
+  }
+
+  function stripDemoUser(u) {
+    const { demoPass, ...pub } = u;
+    return pub;
+  }
+
+  function buildDemoBootstrap(db, userId) {
+    const rawUser = db.users.find((u) => u.id === userId && u.active);
+    if (!rawUser) return null;
+    const activeMembers = db.users.filter((u) => u.active).map(stripDemoUser);
+    const activeIdSet = new Set(activeMembers.map((m) => m.id));
+    const tasks = db.tasks.map((t) => {
+      const tTeam = t.targetTeam || 'all';
+      return {
+        ...t,
+        targetTeam: tTeam,
+        applicableUserIds: activeMembers
+          .filter((u) => (t.targetGroup === 'all' || u.groupName === t.targetGroup) && (tTeam === 'all' || u.teamName === tTeam))
+          .map((u) => u.id),
+      };
+    });
+    const payload = {
+      mode: 'demo',
+      user: stripDemoUser(rawUser),
+      csrfToken: 'demo',
+      settings: db.settings,
+      members: activeMembers,
+      tasks,
+      notifications: db.notifications.filter((n) => n.userId === rawUser.id),
+      announcements: db.announcements,
+      links: db.links,
+      views: (db.views || []).filter((v) => activeIdSet.has(v.userId)),
+    };
+    if (rawUser.role === 'admin') {
+      payload.allUsers = db.users.map(stripDemoUser);
+    }
+    return payload;
+  }
+
+  class PortalApiClient {
+    constructor() {
+      this.mode = 'detecting'; // 'server' | 'demo'
+      this.csrfToken = '';
+    }
+
+    async detectMode() {
+      if (globalThis.location?.protocol === 'file:') {
+        this.mode = 'demo';
+        return 'demo';
+      }
+      try {
+        const res = await fetch('/api/health', { cache: 'no-store' });
+        const ct = res.headers.get('content-type') || '';
+        if (res.ok && ct.includes('application/json')) {
+          const data = await res.json();
+          if (data?.ok && data?.mode === 'server') {
+            this.mode = 'server';
+            return 'server';
+          }
+        }
+      } catch {
+        // Fall back to static/offline demo mode
+      }
+      this.mode = 'demo';
+      return 'demo';
+    }
 
   async serverFetch(path, { method = 'GET', body } = {}) {
     const headers = {};
@@ -235,7 +263,7 @@ export class PortalApiClient {
         return null;
       }
     }
-    const uidSaved = sessionStorage.getItem(DEMO_SESSION_KEY);
+    const uidSaved = getSessionUid();
     if (!uidSaved) return null;
     return buildDemoBootstrap(loadDemoDb(), uidSaved);
   }
@@ -249,7 +277,7 @@ export class PortalApiClient {
     if (!u || !u.active || u.demoPass !== password) {
       throw new Error('帳號或密碼錯誤，或帳號已停用');
     }
-    sessionStorage.setItem(DEMO_SESSION_KEY, u.id);
+    setSessionUid(u.id);
     return buildDemoBootstrap(db, u.id);
   }
 
@@ -259,12 +287,17 @@ export class PortalApiClient {
       this.csrfToken = '';
       return;
     }
-    sessionStorage.removeItem(DEMO_SESSION_KEY);
+    setSessionUid(null);
   }
 
   resetDemo() {
-    localStorage.removeItem(DEMO_STORAGE_KEY);
-    sessionStorage.removeItem(DEMO_SESSION_KEY);
+    memoryDemoDb = null;
+    try {
+      localStorage.removeItem(DEMO_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    setSessionUid(null);
   }
 
   async recordView(itemType, itemId) {
@@ -273,7 +306,7 @@ export class PortalApiClient {
       return res.view;
     }
     const db = loadDemoDb();
-    const meId = sessionStorage.getItem(DEMO_SESSION_KEY);
+    const meId = getSessionUid();
     if (!meId) return null;
     const now = nowTimestamp();
     if (!Array.isArray(db.views)) db.views = [];
@@ -295,7 +328,7 @@ export class PortalApiClient {
       return res.bootstrap;
     }
     const db = loadDemoDb();
-    const meId = sessionStorage.getItem(DEMO_SESSION_KEY);
+    const meId = getSessionUid();
     const me = db.users.find((u) => u.id === meId);
     const task = db.tasks.find((t) => t.id === taskId);
     if (!me || !task) throw new Error('找不到作業');
@@ -321,7 +354,7 @@ export class PortalApiClient {
       return res.bootstrap;
     }
     const db = loadDemoDb();
-    const meId = sessionStorage.getItem(DEMO_SESSION_KEY);
+    const meId = getSessionUid();
     const me = db.users.find((u) => u.id === meId);
     const task = db.tasks.find((t) => t.id === taskId);
     if (!me || !task) throw new Error('找不到作業');
@@ -343,7 +376,7 @@ export class PortalApiClient {
       return await this.serverFetch(`/api/tasks/${encodeURIComponent(taskId)}/chase`, { method: 'POST', body: {} });
     }
     const db = loadDemoDb();
-    const meId = sessionStorage.getItem(DEMO_SESSION_KEY);
+    const meId = getSessionUid();
     const me = db.users.find((u) => u.id === meId);
     const task = db.tasks.find((t) => t.id === taskId);
     if (!me || !task) throw new Error('找不到作業');
@@ -363,7 +396,7 @@ export class PortalApiClient {
       return res.bootstrap;
     }
     const db = loadDemoDb();
-    const meId = sessionStorage.getItem(DEMO_SESSION_KEY);
+    const meId = getSessionUid();
     const me = db.users.find((u) => u.id === meId);
     const id = uid('t');
     const now = nowTimestamp();
@@ -385,7 +418,7 @@ export class PortalApiClient {
       return res.bootstrap;
     }
     const db = loadDemoDb();
-    const me = db.users.find((u) => u.id === sessionStorage.getItem(DEMO_SESSION_KEY));
+    const me = db.users.find((u) => u.id === getSessionUid());
     if (!me || me.role !== 'admin') throw new Error('僅限系統管理員編輯已發布內容');
     const t = db.tasks.find((x) => x.id === taskId);
     if (!t) throw new Error('找不到該作業項目');
@@ -411,7 +444,7 @@ export class PortalApiClient {
     const db = loadDemoDb();
     db.tasks = db.tasks.filter((t) => t.id !== taskId);
     saveDemoDb(db);
-    return buildDemoBootstrap(db, sessionStorage.getItem(DEMO_SESSION_KEY));
+    return buildDemoBootstrap(db, getSessionUid());
   }
 
   async createAnnouncement(payload) {
@@ -420,7 +453,7 @@ export class PortalApiClient {
       return res.bootstrap;
     }
     const db = loadDemoDb();
-    const me = db.users.find((u) => u.id === sessionStorage.getItem(DEMO_SESSION_KEY));
+    const me = db.users.find((u) => u.id === getSessionUid());
     db.announcements.unshift({ id: uid('a'), ...payload, author: me?.displayName || '管理員', date: todayDate(), updatedAt: '', updatedBy: '' });
     saveDemoDb(db);
     return buildDemoBootstrap(db, me.id);
@@ -432,7 +465,7 @@ export class PortalApiClient {
       return res.bootstrap;
     }
     const db = loadDemoDb();
-    const me = db.users.find((u) => u.id === sessionStorage.getItem(DEMO_SESSION_KEY));
+    const me = db.users.find((u) => u.id === getSessionUid());
     if (!me || me.role !== 'admin') throw new Error('僅限系統管理員編輯已發布內容');
     const a = db.announcements.find((x) => x.id === id);
     if (!a) throw new Error('找不到該公告項目');
@@ -456,7 +489,7 @@ export class PortalApiClient {
     const db = loadDemoDb();
     db.links.push({ id: uid('l'), ...payload, url: valid, updatedAt: '', updatedBy: '' });
     saveDemoDb(db);
-    return buildDemoBootstrap(db, sessionStorage.getItem(DEMO_SESSION_KEY));
+    return buildDemoBootstrap(db, getSessionUid());
   }
 
   async updateLink(id, payload) {
@@ -467,7 +500,7 @@ export class PortalApiClient {
       return res.bootstrap;
     }
     const db = loadDemoDb();
-    const me = db.users.find((u) => u.id === sessionStorage.getItem(DEMO_SESSION_KEY));
+    const me = db.users.find((u) => u.id === getSessionUid());
     if (!me || me.role !== 'admin') throw new Error('僅限系統管理員編輯已發布內容');
     const l = db.links.find((x) => x.id === id);
     if (!l) throw new Error('找不到該連結項目');
@@ -497,7 +530,7 @@ export class PortalApiClient {
       notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: nowTimestamp(),
     });
     saveDemoDb(db);
-    return buildDemoBootstrap(db, sessionStorage.getItem(DEMO_SESSION_KEY));
+    return buildDemoBootstrap(db, getSessionUid());
   }
 
   async toggleUserActive(userId, active) {
@@ -513,7 +546,7 @@ export class PortalApiClient {
     }
     u.active = active;
     saveDemoDb(db);
-    return buildDemoBootstrap(db, sessionStorage.getItem(DEMO_SESSION_KEY));
+    return buildDemoBootstrap(db, getSessionUid());
   }
 
   async markNotificationRead({ notificationId = null, all = false }) {
@@ -522,7 +555,7 @@ export class PortalApiClient {
       return;
     }
     const db = loadDemoDb();
-    const meId = sessionStorage.getItem(DEMO_SESSION_KEY);
+    const meId = getSessionUid();
     for (const n of db.notifications) {
       if (n.userId === meId && (all || n.id === notificationId)) n.isRead = true;
     }
@@ -534,7 +567,7 @@ export class PortalApiClient {
       return await this.serverFetch('/api/me/preferences', { method: 'PATCH', body: prefs });
     }
     const db = loadDemoDb();
-    const u = db.users.find((x) => x.id === sessionStorage.getItem(DEMO_SESSION_KEY));
+    const u = db.users.find((x) => x.id === getSessionUid());
     if (u) {
       u.notifyPopup = Boolean(prefs.notifyPopup);
       u.notifyDesktop = Boolean(prefs.notifyDesktop);
@@ -550,10 +583,18 @@ export class PortalApiClient {
     }
     if (String(newPassword).length < 8) throw new Error('新密碼長度至少需要 8 個字元');
     const db = loadDemoDb();
-    const u = db.users.find((x) => x.id === sessionStorage.getItem(DEMO_SESSION_KEY));
+    const u = db.users.find((x) => x.id === getSessionUid());
     if (!u || u.demoPass !== currentPassword) throw new Error('目前密碼不正確');
     u.demoPass = newPassword;
     saveDemoDb(db);
     return { ok: true };
   }
 }
+
+globalThis.DTPortalApi = {
+  PortalApiClient,
+  sanitizeUrl,
+  todayDate,
+  nowTimestamp,
+};
+})();

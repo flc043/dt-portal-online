@@ -3,6 +3,12 @@
 All notable changes to `dt-portal-online` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) and [Semantic Versioning](https://semver.org/lang/zh-TW/).
 
+## [1.6.0] - 2026-12-28
+### Added
+- **支援直接雙擊 `index.html` 離線啟動（免安裝 Node.js、免開終端機）**：
+  - 將前端 `roster.js`、`api.js`、`app.js` 全面轉為嚴格 CSP 相容的經典延遲腳本（`defer`，無 `file://` CORS 阻擋），並新增根目錄 `index.html` 快速入口頁，下載解壓後直接點兩下 `index.html` 即可立即體驗完整功能（含 120 人技術部名單、點閱紀錄與管理員編輯）。
+  - 內建 `file://` 偵測與記憶體儲存備援，且 Node.js 內網伺服器模式（`啟動本地伺服器.bat` / `npm start`）與 GitHub Pages 線上版仍共用同一份 `public/roster.js`。
+
 ## [1.5.2] - 2026-12-28
 ### Added
 - 新增本地端一鍵啟動腳本：`啟動本地伺服器.bat`（Windows 雙擊即用）與 `start-local.sh`（macOS／Linux），自動檢查 Node.js 22+ 環境、啟動本地 SQLite 伺服器並自動開啟瀏覽器，並更新 `README.md` 啟動說明。
