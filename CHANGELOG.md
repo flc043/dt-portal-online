@@ -3,6 +3,10 @@
 All notable changes to `dt-portal-online` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) and [Semantic Versioning](https://semver.org/lang/zh-TW/).
 
+## [1.5.2] - 2026-12-28
+### Added
+- 新增本地端一鍵啟動腳本：`啟動本地伺服器.bat`（Windows 雙擊即用）與 `start-local.sh`（macOS／Linux），自動檢查 Node.js 22+ 環境、啟動本地 SQLite 伺服器並自動開啟瀏覽器，並更新 `README.md` 啟動說明。
+
 ## [1.5.1] - 2026-12-25
 ### Changed
 - 依實際部門規模調整「技術部」總人數為 **120 人**（6 個 Group × 5 個組 = 30 組，每組 3～5 人不等，各 Group 19～21 人，合計 119 名技術同仁＋1 名系統管理員 = 120 人）。
