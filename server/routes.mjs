@@ -13,6 +13,8 @@ import {
   verifyPassword,
 } from './auth.mjs';
 import {
+  DEFAULT_SITE_TEXT,
+  SITE_TEXT_SCHEMA,
   getPortalSettings,
   newId,
   nowIsoMinute,
@@ -287,7 +289,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const method = req.method.toUpperCase();
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.7.0' });
+    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.8.0' });
   }
 
   // Login (no prior session required)
@@ -345,7 +347,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   }
 
   if (method === 'GET' && pathname === '/api/auth/session') {
-    if (!ctx) return sendJson(res, 200, { authenticated: false });
+    if (!ctx) return sendJson(res, 200, { authenticated: false, settings: getPortalSettings(db) });
     return sendJson(res, 200, { authenticated: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
 
@@ -918,14 +920,27 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
 
-  // Admin: Portal settings
+  // Admin: Portal settings & customizable site display text
   if (method === 'PATCH' && pathname === '/api/settings') {
     assertAdmin(ctx);
     const body = await readJsonBody(req);
     const upsert = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
-    if (body.deptName !== undefined) upsert.run('deptName', strField(body.deptName, { label: '部門名稱', required: true, max: 60 }));
-    if (body.subtitle !== undefined) upsert.run('subtitle', strField(body.subtitle, { label: '副標題', required: false, max: 120 }));
-    if (body.updatedBy !== undefined) upsert.run('updatedBy', strField(body.updatedBy, { label: '維護窗口', required: false, max: 60 }));
+    if (body.reset === true) {
+      for (const field of SITE_TEXT_SCHEMA) {
+        upsert.run(field.key, DEFAULT_SITE_TEXT[field.key]);
+      }
+      return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+    }
+    for (const field of SITE_TEXT_SCHEMA) {
+      if (body[field.key] !== undefined) {
+        const val = strField(body[field.key], {
+          label: field.label,
+          required: Boolean(field.required),
+          max: field.max,
+        });
+        upsert.run(field.key, val);
+      }
+    }
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
 

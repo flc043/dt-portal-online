@@ -772,6 +772,64 @@ a.link-card:hover { border-color: var(--accent); background: var(--accent-wash);
   color: var(--stamp-green);
 }
 
+/* Customizable Site Text Editor (Plan 1 + Plan 2) */
+.text-edit-banner {
+  background: var(--accent-wash);
+  border-bottom: 2px solid var(--accent);
+  color: var(--ink);
+  padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.btn-text-edit-active {
+  background: var(--accent);
+  color: var(--sheet);
+  border-color: var(--accent);
+}
+
+body.text-edit-mode [data-site-text] {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+  cursor: text;
+  transition: background 0.12s, outline-color 0.12s;
+}
+body.text-edit-mode [data-site-text]:hover {
+  background: var(--accent-wash);
+  outline-style: solid;
+}
+
+.site-text-group {
+  border: 1px solid var(--rule-light);
+  background: var(--sheet-alt);
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+}
+.site-text-group:last-child {
+  margin-bottom: 0;
+}
+.site-text-group-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 10px;
+}
+.site-text-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px 14px;
+}
+@media (max-width: 720px) {
+  .site-text-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Dialogs */
 dialog.portal-dialog {
   margin: auto;

@@ -5,6 +5,7 @@
 (() => {
   'use strict';
   const { PortalApiClient, sanitizeUrl, todayDate } = globalThis.DTPortalApi;
+  const { SCHEMA: SITE_TEXT_SCHEMA, SCHEMA_MAP: SITE_TEXT_MAP, DEFAULT_TEXT: DEFAULT_SITE_TEXT } = globalThis.DTPortalSiteText;
 
   const api = new PortalApiClient();
 
@@ -31,6 +32,8 @@ const state = {
   taskViewSeconds: new Map(),
   auditContext: null,
   editingTarget: null,
+  textEditMode: false,
+  quickEditTextKey: null,
   pollTimer: null,
   notifiedDesktopKeys: new Set(),
 };
@@ -139,8 +142,104 @@ const settingsDialog = document.getElementById('settingsDialog');
 const taskDetailDialog = document.getElementById('taskDetailDialog');
 const viewAuditDialog = document.getElementById('viewAuditDialog');
 const editContentDialog = document.getElementById('editContentDialog');
-for (const d of [autoReminderDialog, submitTaskDialog, notifDialog, settingsDialog, taskDetailDialog, viewAuditDialog, editContentDialog]) {
+const quickTextEditDialog = document.getElementById('quickTextEditDialog');
+for (const d of [
+  autoReminderDialog,
+  submitTaskDialog,
+  notifDialog,
+  settingsDialog,
+  taskDetailDialog,
+  viewAuditDialog,
+  editContentDialog,
+  quickTextEditDialog,
+]) {
   wireBackdrop(d);
+}
+
+/* ===== CUSTOMIZABLE SITE DISPLAY TEXT (PLAN 1 + PLAN 2) ===== */
+function getEffectiveSiteText(settings = null) {
+  const src = settings || state.bootstrap?.settings || api.getPublicSettings() || {};
+  return { ...DEFAULT_SITE_TEXT, ...src };
+}
+
+function applySiteText(settings = null) {
+  const txt = getEffectiveSiteText(settings);
+  document.querySelectorAll('[data-site-text]').forEach((el) => {
+    const key = el.dataset.siteText;
+    if (key && txt[key] !== undefined) {
+      el.textContent = txt[key];
+    }
+  });
+}
+
+function setTextEditMode(enabled) {
+  const isAdmin = state.bootstrap?.user?.role === 'admin';
+  const next = Boolean(enabled && isAdmin);
+  state.textEditMode = next;
+  document.body.classList.toggle('text-edit-mode', next);
+  document.getElementById('textEditBanner').classList.toggle('hidden', !next);
+  const btn = document.getElementById('btnToggleTextEdit');
+  if (btn) {
+    btn.classList.toggle('btn-text-edit-active', next);
+    btn.textContent = next ? '退出編輯文字' : '編輯文字';
+  }
+  document.querySelectorAll('[data-site-text]').forEach((el) => {
+    const field = SITE_TEXT_MAP[el.dataset.siteText];
+    if (next && field) {
+      el.setAttribute('title', `點擊編輯：${field.label}`);
+    } else {
+      el.removeAttribute('title');
+    }
+  });
+}
+
+function openQuickTextEditModal(key) {
+  if (!state.bootstrap || state.bootstrap.user?.role !== 'admin') return;
+  const field = SITE_TEXT_MAP[key];
+  if (!field) return;
+  const txt = getEffectiveSiteText();
+  state.quickEditTextKey = key;
+  document.getElementById('quickTextEditTitle').textContent = `編輯文字：${field.label}`;
+  document.getElementById('quickTextEditHint').textContent = `分類：${field.group}（最多 ${field.max} 字${field.required ? '，必填' : ''}）`;
+  document.getElementById('quickTextLabel').textContent = field.label;
+  const input = document.getElementById('quickTextInput');
+  input.maxLength = field.max;
+  input.required = Boolean(field.required);
+  input.value = txt[key] ?? '';
+  document.getElementById('quickTextDefaultPreview').textContent = `預設文字：${field.defaultValue}`;
+  quickTextEditDialog.showModal();
+  input.focus();
+  input.select();
+}
+
+function renderAdminSiteTextForm(settings) {
+  const container = document.getElementById('siteTextFormBody');
+  if (!container) return;
+  const txt = getEffectiveSiteText(settings);
+  const grouped = new Map();
+  for (const f of SITE_TEXT_SCHEMA) {
+    if (!grouped.has(f.group)) grouped.set(f.group, []);
+    grouped.get(f.group).push(f);
+  }
+  container.innerHTML = [...grouped.entries()]
+    .map(
+      ([groupName, fields]) =>
+        `<div class="site-text-group">` +
+          `<div class="site-text-group-title">${esc(groupName)}</div>` +
+          `<div class="site-text-grid">` +
+            fields
+              .map(
+                (f) =>
+                  `<div class="field">` +
+                    `<label for="st_${esc(f.key)}">${esc(f.label)}${f.required ? ' *' : ''} <span class="text-xs muted mono">(${f.max}字)</span></label>` +
+                    `<input id="st_${esc(f.key)}" data-site-text-input="${esc(f.key)}" type="text" maxlength="${f.max}" value="${esc(txt[f.key] ?? '')}" ${f.required ? 'required' : ''}>` +
+                  `</div>`
+              )
+              .join('') +
+          `</div>` +
+        `</div>`
+    )
+    .join('');
 }
 
 /* ===== PER-ITEM VIEW TRACKING HELPERS ===== */
@@ -292,12 +391,15 @@ function updateTaskDetailReadGate(taskId, myStatus) {
   const remain = Math.max(0, MIN_VIEW_SECONDS - sec);
   const readyLabel = myStatus === 'pending' ? '更新備註' : myStatus === 'rejected' ? '重新回報繳交' : '回報我已繳交';
 
+  const txt = getEffectiveSiteText();
+  const readPrefix = txt.readGatePrefix || DEFAULT_SITE_TEXT.readGatePrefix;
+
   if (remain > 0) {
     submitBtn.disabled = true;
     submitBtn.textContent = `請詳閱作業（${remain} 秒後可回報）`;
     if (gateEl) {
       gateEl.className = 'read-gate-note';
-      gateEl.textContent = `為確保已確實閱讀作業說明，請停留檢視滿 ${MIN_VIEW_SECONDS} 秒後即可回報繳交（剩餘 ${remain} 秒）。`;
+      gateEl.textContent = `${readPrefix}（剩餘 ${remain} 秒）。`;
     }
   } else {
     submitBtn.disabled = false;
@@ -632,11 +734,12 @@ function renderApp() {
   if (!b) return;
   const { user, settings, members, tasks, notifications, announcements, links } = b;
   const isManager = user.role === 'admin' || user.role === 'leader';
+  const isAdmin = user.role === 'admin';
 
-  document.title = `${settings.deptName} — 個人化作業追蹤與通知`;
-  document.getElementById('deptName').textContent = settings.deptName;
-  document.getElementById('deptSubtitle').textContent = settings.subtitle;
-  document.getElementById('footerInfo').textContent = `${settings.deptName} · v${settings.version} · ${b.mode === 'server' ? '公司內網伺服器模式' : 'GitHub Pages 線上體驗模式'}`;
+  const txt = getEffectiveSiteText(settings);
+  applySiteText(settings);
+  document.title = `${txt.deptName} — 個人化作業追蹤與通知`;
+  document.getElementById('footerInfo').textContent = `${txt.deptName} · v${settings.version} · ${b.mode === 'server' ? '公司內網伺服器模式' : 'GitHub Pages 線上體驗模式'}`;
 
   document.getElementById('userPill').innerHTML =
     `<strong>${esc(user.displayName)}</strong>` +
@@ -649,7 +752,10 @@ function renderApp() {
   unreadEl.classList.toggle('hidden', unreadCount === 0);
 
   document.getElementById('tab-manage').classList.toggle('hidden', !isManager);
-  document.getElementById('adminUsersSection').classList.toggle('hidden', user.role !== 'admin');
+  document.getElementById('adminUsersSection').classList.toggle('hidden', !isAdmin);
+  document.getElementById('adminSiteTextSection').classList.toggle('hidden', !isAdmin);
+  document.getElementById('btnToggleTextEdit').classList.toggle('hidden', !isAdmin);
+  if (!isAdmin && state.textEditMode) setTextEditMode(false);
 
   // Populate Group & Team selects
   const groups = [...new Set(members.map((m) => m.groupName || '未分組'))];
@@ -1153,6 +1259,8 @@ function renderManageTab() {
           )
           .join('')
       : '<tr><td colspan="7"><div class="empty-state">目前篩選條件下沒有符合的帳號。</div></td></tr>';
+
+    renderAdminSiteTextForm(state.bootstrap.settings);
   }
 }
 
@@ -1206,7 +1314,11 @@ function enterAuthenticatedView(bootstrap, { triggerReminder = true, fromUserGes
 
 function enterLoginView() {
   clearInterval(state.pollTimer);
+  setTextEditMode(false);
   state.bootstrap = null;
+  const pubSettings = api.getPublicSettings();
+  applySiteText(pubSettings);
+  document.title = `${pubSettings.deptName || DEFAULT_SITE_TEXT.deptName} — 個人化作業追蹤與通知`;
   document.getElementById('appShell').classList.add('hidden');
   document.getElementById('loginView').classList.remove('hidden');
   document.getElementById('loginPassword').value = '';
@@ -1846,6 +1958,160 @@ document.getElementById('editContentForm').addEventListener('submit', async (e) 
       showToast(err.message);
     }
   });
+});
+
+/* ===== CUSTOMIZABLE SITE DISPLAY TEXT EVENTS (PLAN 1 + PLAN 2) ===== */
+document.getElementById('btnToggleTextEdit').addEventListener('click', () => {
+  const next = !state.textEditMode;
+  setTextEditMode(next);
+  showToast(next ? '已開啟「編輯文字模式」：直接點擊帶虛線框的文字即可修改' : '已退出編輯文字模式');
+});
+
+document.getElementById('btnEnterInlineTextEdit').addEventListener('click', () => {
+  setTextEditMode(true);
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  showToast('已開啟「編輯文字模式」：直接點擊帶虛線框的文字即可修改');
+});
+
+document.getElementById('btnExitTextEdit').addEventListener('click', () => {
+  setTextEditMode(false);
+  showToast('已退出編輯文字模式');
+});
+
+document.getElementById('appShell').addEventListener(
+  'click',
+  (e) => {
+    if (!state.textEditMode || state.bootstrap?.user?.role !== 'admin') return;
+    const target = e.target.closest('[data-site-text]');
+    if (!target) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openQuickTextEditModal(target.dataset.siteText);
+  },
+  true
+);
+
+document.getElementById('btnCloseQuickTextEdit').addEventListener('click', () => quickTextEditDialog.close());
+document.getElementById('btnCancelQuickTextEdit').addEventListener('click', () => quickTextEditDialog.close());
+
+document.getElementById('btnQuickTextReset').addEventListener('click', () => {
+  const key = state.quickEditTextKey;
+  const field = key ? SITE_TEXT_MAP[key] : null;
+  if (!field) return;
+  const input = document.getElementById('quickTextInput');
+  input.value = field.defaultValue;
+  input.focus();
+  showToast(`已填入「${field.label}」預設文字，點「套用並儲存」生效`);
+});
+
+document.getElementById('quickTextEditForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const key = state.quickEditTextKey;
+  const field = key ? SITE_TEXT_MAP[key] : null;
+  if (!field) return;
+  const val = document.getElementById('quickTextInput').value.trim();
+  if (field.required && !val) return showToast(`請填寫${field.label}`);
+  const saveBtn = document.getElementById('btnSaveQuickTextEdit');
+
+  await withBusyButton(saveBtn, '儲存中…', async () => {
+    try {
+      state.bootstrap = await api.updateSettings({ [key]: val });
+      quickTextEditDialog.close();
+      renderApp();
+      showToast(`已更新「${field.label}」！`);
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+});
+
+document.getElementById('siteTextForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const payload = {};
+  document.querySelectorAll('[data-site-text-input]').forEach((input) => {
+    const key = input.dataset.siteTextInput;
+    if (key && SITE_TEXT_MAP[key]) {
+      payload[key] = input.value.trim();
+    }
+  });
+  const saveBtn = document.getElementById('btnSaveAllSiteText');
+
+  await withBusyButton(saveBtn, '儲存中…', async () => {
+    try {
+      state.bootstrap = await api.updateSettings(payload);
+      renderApp();
+      showToast('已儲存全部網站顯示文字設定！');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+});
+
+document.getElementById('btnResetSiteText').addEventListener('click', async () => {
+  if (!confirm('確定要將全站所有自訂顯示文字恢復為系統預設值？')) return;
+  const btn = document.getElementById('btnResetSiteText');
+
+  await withBusyButton(btn, '恢復中…', async () => {
+    try {
+      state.bootstrap = await api.updateSettings({ reset: true });
+      renderApp();
+      showToast('已一鍵恢復全部預設文字！');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+});
+
+document.getElementById('btnExportSiteText').addEventListener('click', () => {
+  const txt = getEffectiveSiteText();
+  const exported = { _schema: 'dt-portal-site-text-v1', exportedAt: new Date().toISOString(), texts: {} };
+  for (const f of SITE_TEXT_SCHEMA) {
+    exported.texts[f.key] = txt[f.key] ?? f.defaultValue;
+  }
+  const blob = new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `site-text-settings-${todayDate()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast('已匯出網站顯示文字設定檔（JSON）！');
+});
+
+document.getElementById('btnImportSiteText').addEventListener('click', () => {
+  document.getElementById('siteTextImportInput').click();
+});
+
+document.getElementById('siteTextImportInput').addEventListener('change', async (e) => {
+  const input = e.target;
+  const file = input.files?.[0];
+  if (!file) return;
+  try {
+    const raw = await file.text();
+    const parsed = JSON.parse(raw);
+    const source = parsed && typeof parsed === 'object' && parsed.texts && typeof parsed.texts === 'object' ? parsed.texts : parsed;
+    if (!source || typeof source !== 'object' || Array.isArray(source)) {
+      throw new Error('JSON 格式不正確');
+    }
+    const filtered = {};
+    let count = 0;
+    for (const f of SITE_TEXT_SCHEMA) {
+      if (typeof source[f.key] === 'string') {
+        filtered[f.key] = source[f.key].trim();
+        count += 1;
+      }
+    }
+    if (count === 0) throw new Error('檔案中找不到可匯入的網站文字欄位');
+    state.bootstrap = await api.updateSettings(filtered);
+    renderApp();
+    showToast(`已成功匯入並套用 ${count} 項網站文字設定！`);
+  } catch (err) {
+    showToast(`匯入失敗：${err.message}`);
+  } finally {
+    input.value = '';
+  }
 });
 
 /* ===== STARTUP ===== */
