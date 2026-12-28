@@ -75,3 +75,15 @@ npm test
 ## GitHub Pages 自動部署
 
 專案已內建 [deploy-pages.yml](./.github/workflows/deploy-pages.yml)，推送至 GitHub `main` 分支後會自動執行測試並將 `public/` 部署至 GitHub Pages（於 Repo Settings → Pages 將 Source 設為 **GitHub Actions** 即可啟用）。
+
+---
+
+## AI 協作與專案導覽文件
+
+本資料夾已內建跨 AI 工具通用導覽文件，讓任何 AI 開發助理開啟本目錄時都能自動掌握專案目的、目錄結構、三模式運作規則與資安規範：
+
+- **[`AGENTS.md`](./AGENTS.md)**：跨 AI 通用完整專案手冊（Antigravity、Codex、Cursor 等皆會自動讀取，單一真相來源）。
+- **[`CLAUDE.md`](./CLAUDE.md)**：Claude Code 自動讀取入口（指向 `AGENTS.md`）。
+- **[`GEMINI.md`](./GEMINI.md)**：Gemini CLI / Code Assist 自動讀取入口（指向 `AGENTS.md`）。
+- **[`.github/copilot-instructions.md`](./.github/copilot-instructions.md)**：GitHub Copilot 自動讀取入口（指向 `AGENTS.md`）。
+
