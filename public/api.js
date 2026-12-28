@@ -66,7 +66,7 @@
     return {
       settings: {
         ...DEFAULT_SITE_TEXT,
-        version: '1.8.0',
+        version: '1.8.1',
       },
       users,
       tasks: [
@@ -93,9 +93,8 @@
           id: 't03', title: '技術group 1 第1組每週工作週報', desc: '於內網週報區填寫本週進度與下週重點', taskType: 'routine', cycle: '每週',
           trackerLevel: 'team', targetGroup: '技術group 1', targetTeam: '第1組', dueDate: nowTimestamp(42), linkUrl: '', trackMissing: true, createdBy: 'u_wang', createdAt: now, updatedAt: '', updatedBy: '',
           submissions: [
-            { userId: 'u_admin', status: 'confirmed', note: '', rejectReason: '', submittedAt: now },
             { userId: 'u_wang', status: 'confirmed', note: '', rejectReason: '', submittedAt: now },
-            { userId: 'u_wu', status: 'pending', note: '已上傳至週報夾', rejectReason: '', submittedAt: now },
+            { userId: 'u_chen', status: 'pending', note: '已上傳至週報夾', rejectReason: '', submittedAt: now },
           ],
         },
         {
@@ -114,7 +113,7 @@
       notifications: [
         { id: 'n01', userId: 'u_lee', type: 'chase', title: '主管催繳提醒：年底資訊安全宣導測驗', body: '此項單次作業已超過截止時間，請盡速完成並於系統點選「回報已繳交」。', taskId: 't02', isRead: false, createdAt: now },
         { id: 'n02', userId: 'u_chang', type: 'rejected', title: '作業退回重交：年底資訊安全宣導測驗', body: '退回原因：截圖未包含個人工號，請重新確認並回報。', taskId: 't02', isRead: false, createdAt: now },
-        { id: 'n03', userId: 'u_admin', type: 'review', title: '待審核通知：2 筆同仁已回報繳交', body: '陳大華（每月工時表核對）、吳佩珊（每週工作週報）已回報完成，等待核准。', taskId: 't01', isRead: false, createdAt: now },
+        { id: 'n03', userId: 'u_admin', type: 'review', title: '待審核通知：2 筆同仁已回報繳交', body: '陳大華（每月工時表核對、技術group 1 第1組每週工作週報）已回報完成，等待審核。', taskId: 't01', isRead: false, createdAt: now },
       ],
       announcements: [
         { id: 'a01', title: '技術部內網線上版啟用說明', content: '即日起請使用個人內網帳號登入，系統將自動追蹤個人待辦作業，並在到期前自動跳出通知提醒。', category: '重要', pinned: true, author: '技術部行政窗口', date: todayDate(), updatedAt: '', updatedBy: '' },
@@ -179,6 +178,15 @@
     return (tGroup === 'all' || u.groupName === tGroup) && (tTeam === 'all' || u.teamName === tTeam);
   }
 
+  function isDemoUserManagedBy(manager, targetUser) {
+    if (!manager || !targetUser) return false;
+    if (manager.role === 'admin') return true;
+    if (manager.role !== 'leader') return false;
+    if (targetUser.groupName !== manager.groupName) return false;
+    if (manager.teamName && targetUser.teamName !== manager.teamName) return false;
+    return true;
+  }
+
   function canDemoUserViewTask(u, t) {
     if (!u || !t) return false;
     if (u.role === 'admin') return true;
@@ -207,17 +215,20 @@
           applicableUserIds: activeMembers.filter((u) => isUserInDemoTaskScope(u, t)).map((u) => u.id),
         };
       });
+    const visibleTaskIds = new Set(tasks.map((t) => t.id));
     const payload = {
       mode: 'demo',
       user: pubUser,
       csrfToken: 'demo',
-      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}) },
+      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}), version: '1.8.1' },
       members: activeMembers,
       tasks,
       notifications: db.notifications.filter((n) => n.userId === rawUser.id),
       announcements: db.announcements,
       links: db.links,
-      views: (db.views || []).filter((v) => activeIdSet.has(v.userId)),
+      views: (db.views || []).filter(
+        (v) => activeIdSet.has(v.userId) && (v.itemType !== 'task' || visibleTaskIds.has(v.itemId))
+      ),
     };
     if (rawUser.role === 'admin') {
       payload.allUsers = db.users.map(stripDemoUser);
@@ -338,7 +349,12 @@
     }
     const db = loadDemoDb();
     const meId = getSessionUid();
-    if (!meId) return null;
+    const me = db.users.find((u) => u.id === meId && u.active);
+    if (!me) return null;
+    if (itemType === 'task') {
+      const task = db.tasks.find((t) => t.id === itemId);
+      if (!task || !canDemoUserViewTask(me, task)) throw new Error('權限不足：無法檢視非所屬層級或組別的作業');
+    }
     const now = nowTimestamp();
     if (!Array.isArray(db.views)) db.views = [];
     let existing = db.views.find((v) => v.itemType === itemType && v.itemId === itemId && v.userId === meId);
@@ -360,9 +376,10 @@
     }
     const db = loadDemoDb();
     const meId = getSessionUid();
-    const me = db.users.find((u) => u.id === meId);
+    const me = db.users.find((u) => u.id === meId && u.active);
     const task = db.tasks.find((t) => t.id === taskId);
     if (!me || !task) throw new Error('找不到作業');
+    if (!isUserInDemoTaskScope(me, task)) throw new Error('此作業不屬於你的所屬組別');
     const now = nowTimestamp();
     task.submissions = task.submissions.filter((s) => s.userId !== me.id);
     task.submissions.push({ userId: me.id, status: 'pending', note: String(note || '').trim(), rejectReason: '', submittedAt: now });
@@ -371,8 +388,21 @@
     if (existingView) existingView.lastViewedAt = now;
     else db.views.unshift({ itemType: 'task', itemId: taskId, userId: me.id, firstViewedAt: now, lastViewedAt: now, viewCount: 1 });
     for (const r of db.users) {
-      if (r.active && r.id !== me.id && (r.role === 'admin' || (r.role === 'leader' && r.groupName === me.groupName))) {
-        db.notifications.unshift({ id: uid('n'), userId: r.id, type: 'review', title: `待審核回報：${task.title}`, body: `${me.displayName}（${me.groupName}）已回報完成。`, taskId, isRead: false, createdAt: now });
+      if (
+        r.active &&
+        r.id !== me.id &&
+        (r.role === 'admin' || (r.role === 'leader' && r.groupName === me.groupName && (!r.teamName || r.teamName === me.teamName)))
+      ) {
+        db.notifications.unshift({
+          id: uid('n'),
+          userId: r.id,
+          type: 'review',
+          title: `待審核回報：${task.title}`,
+          body: `${me.displayName}（${me.groupName}${me.teamName ? ` / ${me.teamName}` : ''}）已回報完成。`,
+          taskId,
+          isRead: false,
+          createdAt: now,
+        });
       }
     }
     saveDemoDb(db);
@@ -386,16 +416,24 @@
     }
     const db = loadDemoDb();
     const meId = getSessionUid();
-    const me = db.users.find((u) => u.id === meId);
+    const me = db.users.find((u) => u.id === meId && u.active);
     const task = db.tasks.find((t) => t.id === taskId);
+    const targetUser = db.users.find((u) => u.id === userId);
     if (!me || !task) throw new Error('找不到作業');
+    if (me.role !== 'admin' && me.role !== 'leader') throw new Error('權限不足：僅限管理員或團隊主管操作');
+    if (!canDemoUserViewTask(me, task)) throw new Error('權限不足：無法審核非所屬層級或組別的作業');
+    if (!targetUser) throw new Error('找不到該成員');
+    if (!isDemoUserManagedBy(me, targetUser)) throw new Error('團隊主管僅可審核所屬組別成員');
+    if (!isUserInDemoTaskScope(targetUser, task)) throw new Error('該成員不在此作業的適用範圍內');
     const now = nowTimestamp();
+    const prevSub = task.submissions.find((s) => s.userId === userId);
+    const prevNote = prevSub?.note || '';
     task.submissions = task.submissions.filter((s) => s.userId !== userId);
     if (action === 'confirm') {
-      task.submissions.push({ userId, status: 'confirmed', note: '', rejectReason: '', submittedAt: now });
+      task.submissions.push({ userId, status: 'confirmed', note: prevNote, rejectReason: '', submittedAt: prevSub?.submittedAt || now });
       if (userId !== me.id) db.notifications.unshift({ id: uid('n'), userId, type: 'confirmed', title: `作業已核准：${task.title}`, body: `${me.displayName} 已確認你的作業繳交。`, taskId, isRead: false, createdAt: now });
     } else if (action === 'reject') {
-      task.submissions.push({ userId, status: 'rejected', note: '', rejectReason: rejectReason || '請重新確認並補交', submittedAt: now });
+      task.submissions.push({ userId, status: 'rejected', note: prevNote, rejectReason: rejectReason || '請重新確認並補交', submittedAt: prevSub?.submittedAt || now });
       db.notifications.unshift({ id: uid('n'), userId, type: 'rejected', title: `作業退回重交：${task.title}`, body: `${me.displayName} 已退回此項作業${rejectReason ? `，原因：${rejectReason}` : ''}。`, taskId, isRead: false, createdAt: now });
     }
     saveDemoDb(db);
@@ -408,11 +446,15 @@
     }
     const db = loadDemoDb();
     const meId = getSessionUid();
-    const me = db.users.find((u) => u.id === meId);
+    const me = db.users.find((u) => u.id === meId && u.active);
     const task = db.tasks.find((t) => t.id === taskId);
     if (!me || !task) throw new Error('找不到作業');
+    if (me.role !== 'admin' && me.role !== 'leader') throw new Error('權限不足：僅限管理員或團隊主管操作');
+    if (!canDemoUserViewTask(me, task)) throw new Error('權限不足：無法催繳非所屬層級或組別的作業');
     const confirmedSet = new Set(task.submissions.filter((s) => s.status === 'confirmed').map((s) => s.userId));
-    const targets = db.users.filter((u) => u.active && (task.targetGroup === 'all' || u.groupName === task.targetGroup) && (me.role === 'admin' || u.groupName === me.groupName) && !confirmedSet.has(u.id));
+    const targets = db.users.filter(
+      (u) => u.active && isUserInDemoTaskScope(u, task) && isDemoUserManagedBy(me, u) && !confirmedSet.has(u.id)
+    );
     const now = nowTimestamp();
     for (const u of targets) {
       db.notifications.unshift({ id: uid('n'), userId: u.id, type: 'chase', title: `催繳提醒：${task.title}`, body: `${me.displayName} 提醒你盡速完成「${task.title}」並於系統回報。`, taskId, isRead: false, createdAt: now });
@@ -434,13 +476,16 @@
     }
     const db = loadDemoDb();
     const meId = getSessionUid();
-    const me = db.users.find((u) => u.id === meId);
+    const me = db.users.find((u) => u.id === meId && u.active);
+    if (!me || (me.role !== 'admin' && me.role !== 'leader')) throw new Error('權限不足');
     const id = uid('t');
     const now = nowTimestamp();
+    const taskType = payload.taskType === 'once' ? 'once' : 'routine';
+    const cycle = String(payload.cycle || '').trim() || (taskType === 'once' ? '單次' : '每月');
     const trackerLevel = me.role === 'leader' ? 'team' : (payload.trackerLevel || 'dept');
     const targetGroup = me.role === 'leader' ? me.groupName : (payload.targetGroup || 'all');
     const targetTeam = me.role === 'leader' ? (me.teamName || 'all') : (targetGroup === 'all' ? 'all' : (payload.targetTeam || 'all'));
-    db.tasks.unshift({ ...payload, id, trackerLevel, targetGroup, targetTeam, linkUrl: cleanLink, trackMissing: true, createdBy: me.id, createdAt: now, updatedAt: '', updatedBy: '', submissions: [] });
+    db.tasks.unshift({ ...payload, id, taskType, cycle, trackerLevel, targetGroup, targetTeam, linkUrl: cleanLink, trackMissing: true, createdBy: me.id, createdAt: now, updatedAt: '', updatedBy: '', submissions: [] });
     for (const u of db.users) {
       if (u.active && u.id !== me.id && (targetGroup === 'all' || u.groupName === targetGroup) && (targetTeam === 'all' || u.teamName === targetTeam)) {
         db.notifications.unshift({ id: uid('n'), userId: u.id, type: 'new_task', title: `新作業指派：${payload.title}`, body: `截止時間：${payload.dueDate || '未定'}。`, taskId: id, isRead: false, createdAt: now });
@@ -511,6 +556,7 @@
     }
     const db = loadDemoDb();
     const me = db.users.find((u) => u.id === getSessionUid());
+    if (!me || (me.role !== 'admin' && me.role !== 'leader')) throw new Error('權限不足');
     db.announcements.unshift({ id: uid('a'), ...payload, author: me?.displayName || '管理員', date: todayDate(), updatedAt: '', updatedBy: '' });
     saveDemoDb(db);
     return buildDemoBootstrap(db, me.id);
@@ -543,7 +589,9 @@
     }
     const db = loadDemoDb();
     const me = db.users.find((u) => u.id === getSessionUid());
-    if (!me || (me.role !== 'admin' && me.role !== 'leader')) throw new Error('權限不足');
+    if (!me || me.role !== 'admin') throw new Error('權限不足：僅限系統管理員操作');
+    const exists = db.announcements.some((a) => a.id === id);
+    if (!exists) throw new Error('找不到該公告項目');
     db.announcements = db.announcements.filter((a) => a.id !== id);
     db.views = (db.views || []).filter((v) => !(v.itemType === 'announcement' && v.itemId === id));
     saveDemoDb(db);
@@ -558,6 +606,8 @@
       return res.bootstrap;
     }
     const db = loadDemoDb();
+    const me = db.users.find((u) => u.id === getSessionUid());
+    if (!me || (me.role !== 'admin' && me.role !== 'leader')) throw new Error('權限不足');
     db.links.push({ id: uid('l'), ...payload, url: valid, updatedAt: '', updatedBy: '' });
     saveDemoDb(db);
     return buildDemoBootstrap(db, getSessionUid());
@@ -592,7 +642,9 @@
     }
     const db = loadDemoDb();
     const me = db.users.find((u) => u.id === getSessionUid());
-    if (!me || (me.role !== 'admin' && me.role !== 'leader')) throw new Error('權限不足');
+    if (!me || me.role !== 'admin') throw new Error('權限不足：僅限系統管理員操作');
+    const exists = db.links.some((l) => l.id === id);
+    if (!exists) throw new Error('找不到該連結項目');
     db.links = db.links.filter((l) => l.id !== id);
     db.views = (db.views || []).filter((v) => !(v.itemType === 'link' && v.itemId === id));
     saveDemoDb(db);
@@ -683,18 +735,21 @@
     const db = loadDemoDb();
     const me = db.users.find((u) => u.id === getSessionUid());
     if (!me || me.role !== 'admin') throw new Error('權限不足：僅限系統管理員編輯網站顯示文字');
-    if (!db.settings) db.settings = { ...DEFAULT_SITE_TEXT, version: '1.8.0' };
+    if (!db.settings) db.settings = { ...DEFAULT_SITE_TEXT, version: '1.8.1' };
     if (payload && payload.reset === true) {
-      db.settings = { ...DEFAULT_SITE_TEXT, version: db.settings.version || '1.8.0' };
+      db.settings = { ...DEFAULT_SITE_TEXT, version: db.settings.version || '1.8.1' };
     } else {
+      // Validate all fields first before mutating db.settings (atomic)
+      const pending = {};
       for (const field of SITE_TEXT_SCHEMA) {
         if (payload[field.key] !== undefined) {
           const val = String(payload[field.key] ?? '').trim();
           if (field.required && !val) throw new Error(`請填寫${field.label}`);
           if (val.length > field.max) throw new Error(`${field.label}長度不可超過 ${field.max} 字`);
-          db.settings[field.key] = val;
+          pending[field.key] = val;
         }
       }
+      Object.assign(db.settings, pending);
     }
     this.publicSettings = { ...DEFAULT_SITE_TEXT, ...db.settings };
     saveDemoDb(db);

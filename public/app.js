@@ -34,11 +34,19 @@ const state = {
   editingTarget: null,
   textEditMode: false,
   quickEditTextKey: null,
+  siteTextDirty: false,
   pollTimer: null,
   notifiedDesktopKeys: new Set(),
 };
 
 const MIN_VIEW_SECONDS = 10;
+
+const syncTeamSelectWithGroup = (groupSel, teamSel) => {
+  if (!groupSel || !teamSel) return;
+  const isAll = groupSel.value === 'all';
+  if (isAll) teamSel.value = 'all';
+  teamSel.disabled = isAll;
+};
 
 const orgLabel = (u) => (u?.teamName ? `${u.groupName} / ${u.teamName}` : u?.groupName || '未分組');
 const scopeLabel = (t) =>
@@ -143,7 +151,7 @@ const taskDetailDialog = document.getElementById('taskDetailDialog');
 const viewAuditDialog = document.getElementById('viewAuditDialog');
 const editContentDialog = document.getElementById('editContentDialog');
 const quickTextEditDialog = document.getElementById('quickTextEditDialog');
-for (const d of [
+const allDialogs = [
   autoReminderDialog,
   submitTaskDialog,
   notifDialog,
@@ -152,7 +160,8 @@ for (const d of [
   viewAuditDialog,
   editContentDialog,
   quickTextEditDialog,
-]) {
+];
+for (const d of allDialogs) {
   wireBackdrop(d);
 }
 
@@ -510,6 +519,7 @@ function openEditContentModal(itemType, itemId) {
     document.getElementById('eTaskLevel').value = item.trackerLevel || 'dept';
     gSel.value = item.targetGroup || 'all';
     tSel.value = item.targetTeam || 'all';
+    syncTeamSelectWithGroup(gSel, tSel);
     document.getElementById('eTaskDue').value = toDatetimeLocal(item.dueDate);
     document.getElementById('eTaskDesc').value = item.desc || '';
     document.getElementById('eTaskLinkUrl').value = item.linkUrl || '';
@@ -752,6 +762,9 @@ function renderApp() {
   unreadEl.classList.toggle('hidden', unreadCount === 0);
 
   document.getElementById('tab-manage').classList.toggle('hidden', !isManager);
+  if (!isManager && state.activeTab === 'manage') {
+    switchTab('my');
+  }
   document.getElementById('adminUsersSection').classList.toggle('hidden', !isAdmin);
   document.getElementById('adminSiteTextSection').classList.toggle('hidden', !isAdmin);
   document.getElementById('btnToggleTextEdit').classList.toggle('hidden', !isAdmin);
@@ -782,6 +795,7 @@ function renderApp() {
     mttSel.innerHTML = user.teamName
       ? `<option value="${esc(user.teamName)}">${esc(user.teamName)}（所屬組別）</option>`
       : '<option value="all">全部組別</option>';
+    mttSel.disabled = false;
   } else {
     const prevMtl = mtlSel.value || 'dept';
     mtlSel.innerHTML =
@@ -795,6 +809,7 @@ function renderApp() {
     const prevMtt = mttSel.value || 'all';
     mttSel.innerHTML = '<option value="all">全部組別</option>' + teams.map((tm) => `<option value="${esc(tm)}">${esc(tm)}</option>`).join('');
     if (teams.includes(prevMtt)) mttSel.value = prevMtt;
+    syncTeamSelectWithGroup(mtgSel, mttSel);
   }
 
   renderMyTab(unreadCount);
@@ -1106,17 +1121,22 @@ function renderLinksTab(links) {
     : '<div class="empty-state">尚未設定常用連結。</div>';
 }
 
-function renderManageTab() {
+function renderManageTab({ forceSiteTextForm = false } = {}) {
   const { user, members, tasks, announcements, links, allUsers } = state.bootstrap;
   const memberMap = new Map(members.map((m) => [m.id, m]));
+  const isLeaderTarget = (m) =>
+    user.role === 'admin' ||
+    (m.groupName === user.groupName && (!user.teamName || m.teamName === user.teamName));
   const pendingItems = [];
 
   for (const t of tasks) {
+    const appSet = new Set(t.applicableUserIds);
     for (const s of t.submissions) {
       if (s.status !== 'pending') continue;
+      if (!appSet.has(s.userId)) continue;
       const m = memberMap.get(s.userId);
       if (!m) continue;
-      if (user.role === 'leader' && m.groupName !== user.groupName) continue;
+      if (!isLeaderTarget(m)) continue;
       pendingItems.push({ task: t, member: m, sub: s });
     }
   }
@@ -1129,7 +1149,7 @@ function renderManageTab() {
             `<div class="queue-item">` +
               `<div>` +
                 `${typeBadge(it.task)} <strong>${esc(it.task.title)}</strong> — ` +
-                `<span>${esc(it.member.displayName)}（${esc(it.member.groupName)}）</span>` +
+                `<span>${esc(it.member.displayName)}（${esc(orgLabel(it.member))}）</span>` +
                 (it.sub.note ? `<div class="text-xs muted mt-4">同仁備註：${esc(it.sub.note)}</div>` : '') +
               `</div>` +
               `<div class="flex-row-sm">` +
@@ -1173,10 +1193,10 @@ function renderManageTab() {
 
   for (const t of tasks) {
     const appSet = new Set(t.applicableUserIds);
-    const targetMembers = members.filter((m) => appSet.has(m.id) && (user.role === 'admin' || m.groupName === user.groupName));
+    const targetMembers = members.filter((m) => appSet.has(m.id) && isLeaderTarget(m));
     pushRow('task', t, targetMembers);
   }
-  const visibleMembers = user.role === 'admin' ? members : members.filter((m) => m.groupName === user.groupName);
+  const visibleMembers = members.filter((m) => isLeaderTarget(m));
   for (const a of announcements) pushRow('announcement', a, visibleMembers);
   for (const l of links) pushRow('link', l, visibleMembers);
 
@@ -1260,7 +1280,10 @@ function renderManageTab() {
           .join('')
       : '<tr><td colspan="7"><div class="empty-state">目前篩選條件下沒有符合的帳號。</div></td></tr>';
 
-    renderAdminSiteTextForm(state.bootstrap.settings);
+    const isEditingSiteText = Boolean(document.activeElement?.closest?.('#siteTextFormBody'));
+    if (forceSiteTextForm || (!state.siteTextDirty && !isEditingSiteText)) {
+      renderAdminSiteTextForm(state.bootstrap.settings);
+    }
   }
 }
 
@@ -1284,9 +1307,36 @@ function renderNotificationsModal() {
 }
 
 /* ===== AUTH LIFECYCLE ===== */
+function resetTransientUIState() {
+  stopTaskDetailTimer();
+  for (const d of allDialogs) {
+    if (d?.open) d.close();
+  }
+  state.expandedTaskIds.clear();
+  state.expandedNoticeIds.clear();
+  state.notifiedDesktopKeys.clear();
+  state.submittingTaskId = null;
+  state.detailTaskId = null;
+  state.auditContext = null;
+  state.editingTarget = null;
+  state.quickEditTextKey = null;
+  state.siteTextDirty = false;
+  switchTab('my');
+
+  // Clear potentially sensitive manager/admin DOM before next user signs in
+  for (const id of ['manageQueueList', 'manageViewsTbody', 'orgRosterGrid', 'adminUserTbody', 'siteTextFormBody']) {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = '';
+  }
+}
+
 function enterAuthenticatedView(bootstrap, { triggerReminder = true, fromUserGesture = false } = {}) {
   state.bootstrap = bootstrap;
   state.desktopBannerDismissed = false;
+  state.siteTextDirty = false;
+  if (bootstrap.user?.role === 'member' && state.activeTab === 'manage') {
+    switchTab('my');
+  }
   document.getElementById('loginView').classList.add('hidden');
   document.getElementById('appShell').classList.remove('hidden');
   renderApp();
@@ -1315,6 +1365,7 @@ function enterAuthenticatedView(bootstrap, { triggerReminder = true, fromUserGes
 function enterLoginView() {
   clearInterval(state.pollTimer);
   setTextEditMode(false);
+  resetTransientUIState();
   state.bootstrap = null;
   const pubSettings = api.getPublicSettings();
   applySiteText(pubSettings);
@@ -1446,9 +1497,12 @@ const openSubmitDialog = (taskId) => {
   submitTaskDialog.showModal();
 };
 
-document.getElementById('myTaskList').addEventListener('click', (e) => {
-  const btn = e.target.closest('[data-open-submit]');
-  if (btn) openSubmitDialog(btn.dataset.openSubmit);
+document.getElementById('mTaskTargetGroup').addEventListener('change', () => {
+  syncTeamSelectWithGroup(document.getElementById('mTaskTargetGroup'), document.getElementById('mTaskTargetTeam'));
+});
+
+document.getElementById('eTaskGroup').addEventListener('change', () => {
+  syncTeamSelectWithGroup(document.getElementById('eTaskGroup'), document.getElementById('eTaskTeam'));
 });
 
 document.getElementById('autoReminderList').addEventListener('click', async (e) => {
@@ -2004,6 +2058,10 @@ document.getElementById('btnQuickTextReset').addEventListener('click', () => {
   showToast(`已填入「${field.label}」預設文字，點「套用並儲存」生效`);
 });
 
+document.getElementById('siteTextFormBody').addEventListener('input', () => {
+  state.siteTextDirty = true;
+});
+
 document.getElementById('quickTextEditForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const key = state.quickEditTextKey;
@@ -2016,8 +2074,10 @@ document.getElementById('quickTextEditForm').addEventListener('submit', async (e
   await withBusyButton(saveBtn, '儲存中…', async () => {
     try {
       state.bootstrap = await api.updateSettings({ [key]: val });
+      state.siteTextDirty = false;
       quickTextEditDialog.close();
       renderApp();
+      renderAdminSiteTextForm(state.bootstrap.settings);
       showToast(`已更新「${field.label}」！`);
     } catch (err) {
       showToast(err.message);
@@ -2039,7 +2099,9 @@ document.getElementById('siteTextForm').addEventListener('submit', async (e) => 
   await withBusyButton(saveBtn, '儲存中…', async () => {
     try {
       state.bootstrap = await api.updateSettings(payload);
+      state.siteTextDirty = false;
       renderApp();
+      renderAdminSiteTextForm(state.bootstrap.settings);
       showToast('已儲存全部網站顯示文字設定！');
     } catch (err) {
       showToast(err.message);
@@ -2054,7 +2116,9 @@ document.getElementById('btnResetSiteText').addEventListener('click', async () =
   await withBusyButton(btn, '恢復中…', async () => {
     try {
       state.bootstrap = await api.updateSettings({ reset: true });
+      state.siteTextDirty = false;
       renderApp();
+      renderAdminSiteTextForm(state.bootstrap.settings);
       showToast('已一鍵恢復全部預設文字！');
     } catch (err) {
       showToast(err.message);
@@ -2105,7 +2169,9 @@ document.getElementById('siteTextImportInput').addEventListener('change', async 
     }
     if (count === 0) throw new Error('檔案中找不到可匯入的網站文字欄位');
     state.bootstrap = await api.updateSettings(filtered);
+    state.siteTextDirty = false;
     renderApp();
+    renderAdminSiteTextForm(state.bootstrap.settings);
     showToast(`已成功匯入並套用 ${count} 項網站文字設定！`);
   } catch (err) {
     showToast(`匯入失敗：${err.message}`);
