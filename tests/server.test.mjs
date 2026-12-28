@@ -402,6 +402,92 @@ describe('dt-portal-online server & security suite', () => {
     assert.equal(t04.applicableUserIds.length, 4);
   });
 
+  it('enforces hierarchical task visibility, task linkUrl validation, and delete workflows', async () => {
+    const admin = await loginAs('makoto', 'Admin@2026');
+    const wang = await loginAs('wang', 'Member@2026'); // 技術group 1 / 第1組 leader
+    const lee = await loginAs('lee', 'Member@2026'); // 技術group 2 / 第1組 member
+
+    // Admin sees all tasks including t03 (g1t1) and t04 (g2t1)
+    const adminBoot = await req('/api/bootstrap', { cookie: admin.cookie });
+    assert(adminBoot.json.tasks.some((t) => t.id === 't03'));
+    assert(adminBoot.json.tasks.some((t) => t.id === 't04'));
+
+    // Leader wang (技術group 1 第1組) sees t03, does NOT see t04 (技術group 2 第1組)
+    const wangBoot = await req('/api/bootstrap', { cookie: wang.cookie });
+    assert(wangBoot.json.tasks.some((t) => t.id === 't03'), 'Leader should see own team task t03');
+    assert(!wangBoot.json.tasks.some((t) => t.id === 't04'), 'Leader must not see another team task t04');
+
+    // Member lee (技術group 2 第1組) sees t04, does NOT see t03 (技術group 1 第1組)
+    const leeBoot = await req('/api/bootstrap', { cookie: lee.cookie });
+    assert(leeBoot.json.tasks.some((t) => t.id === 't04'), 'Member should see own team task t04');
+    assert(!leeBoot.json.tasks.some((t) => t.id === 't03'), 'Member must not see another team task t03');
+
+    // Member lee cannot record view or submit out-of-scope task t03
+    const forbiddenView = await req('/api/views', {
+      method: 'POST',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { itemType: 'task', itemId: 't03' },
+    });
+    assert.equal(forbiddenView.res.status, 403);
+
+    // Leader-created task is forced to team level + own group/team and supports safe linkUrl
+    const badLinkTask = await req('/api/tasks', {
+      method: 'POST',
+      cookie: wang.cookie,
+      csrf: wang.csrf,
+      body: { title: 'Bad Link Task', linkUrl: 'javascript:alert(1)' },
+    });
+    assert.equal(badLinkTask.res.status, 400);
+
+    const leaderTask = await req('/api/tasks', {
+      method: 'POST',
+      cookie: wang.cookie,
+      csrf: wang.csrf,
+      body: {
+        title: '第一組專屬檢查表',
+        trackerLevel: 'dept', // must be downgraded to team
+        targetGroup: 'all', // must be locked to wang's group
+        linkUrl: 'https://intranet.example.local/g1t1-check',
+      },
+    });
+    assert.equal(leaderTask.res.status, 201);
+    const createdT = leaderTask.json.bootstrap.tasks.find((t) => t.id === leaderTask.json.id);
+    assert.equal(createdT.trackerLevel, 'team');
+    assert.equal(createdT.targetGroup, '技術group 1');
+    assert.equal(createdT.targetTeam, '第1組');
+    assert.equal(createdT.linkUrl, 'https://intranet.example.local/g1t1-check');
+
+    // Lee (技術group 2 第1組) cannot see wang's new task
+    const leeBoot2 = await req('/api/bootstrap', { cookie: lee.cookie });
+    assert(!leeBoot2.json.tasks.some((t) => t.id === leaderTask.json.id), 'Subordinate-only task leaked to another group');
+
+    // Creator wang can delete his own task; admin can delete announcements
+    const delTask = await req(`/api/tasks/${leaderTask.json.id}`, {
+      method: 'DELETE',
+      cookie: wang.cookie,
+      csrf: wang.csrf,
+    });
+    assert.equal(delTask.res.status, 200);
+    assert(!delTask.json.bootstrap.tasks.some((t) => t.id === leaderTask.json.id));
+
+    const tempNotice = await req('/api/announcements', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { title: '臨時測試公告', content: '刪除測試' },
+    });
+    assert.equal(tempNotice.res.status, 201);
+    const createdNotice = tempNotice.json.bootstrap.announcements.find((a) => a.title === '臨時測試公告');
+    const delNotice = await req(`/api/announcements/${createdNotice.id}`, {
+      method: 'DELETE',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+    });
+    assert.equal(delNotice.res.status, 200);
+    assert(!delNotice.json.bootstrap.announcements.some((a) => a.id === createdNotice.id));
+  });
+
   it('has clean JS syntax across all public modules', () => {
     const root = path.resolve(import.meta.dirname, '..');
     for (const rel of ['public/roster.js', 'public/api.js', 'public/app.js']) {

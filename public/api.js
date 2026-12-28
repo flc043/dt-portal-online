@@ -9,7 +9,7 @@
 
   const { DEPT_NAME, generateTechDeptRoster } = globalThis.DTPortalRoster;
 
-  const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_6';
+  const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_7';
   const DEMO_SESSION_KEY = 'dt_portal_online_demo_uid_v1';
   let memoryDemoDb = null;
   let memorySessionUid = null;
@@ -67,13 +67,13 @@
         deptName: DEPT_NAME,
         subtitle: '技術部 6 Group・30 組｜個人化作業追蹤・自動提醒・公司內網入口',
         updatedBy: '技術部行政窗口',
-        version: '1.6.0',
+        version: '1.7.0',
       },
       users,
       tasks: [
         {
           id: 't01', title: '每月工時表核對', desc: '確認加班與請假紀錄無誤後送出', taskType: 'routine', cycle: '每月',
-          trackerLevel: 'dept', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(16), trackMissing: true, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
+          trackerLevel: 'dept', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(16), linkUrl: 'https://intranet.example.local/timesheet', trackMissing: true, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
           submissions: [
             { userId: 'u_admin', status: 'confirmed', note: '已確認', rejectReason: '', submittedAt: now },
             { userId: 'u_wang', status: 'confirmed', note: '技術group 1 第1組工時已核對', rejectReason: '', submittedAt: now },
@@ -83,7 +83,7 @@
         },
         {
           id: 't02', title: '年底資訊安全宣導測驗', desc: '完成公司內網資安宣導測驗並保留完成編號', taskType: 'once', cycle: '單次',
-          trackerLevel: 'both', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(-18), trackMissing: true, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
+          trackerLevel: 'both', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(-18), linkUrl: 'https://intranet.example.local/security-quiz', trackMissing: true, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
           submissions: [
             { userId: 'u_admin', status: 'confirmed', note: '測驗 100 分', rejectReason: '', submittedAt: now },
             { userId: 'u_wang', status: 'confirmed', note: '完成編號 #A8821', rejectReason: '', submittedAt: now },
@@ -91,8 +91,8 @@
           ],
         },
         {
-          id: 't03', title: '每週工作週報', desc: '於內網週報區填寫本週進度與下週重點', taskType: 'routine', cycle: '每週',
-          trackerLevel: 'team', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(42), trackMissing: true, createdBy: 'u_wang', createdAt: now, updatedAt: '', updatedBy: '',
+          id: 't03', title: '技術group 1 第1組每週工作週報', desc: '於內網週報區填寫本週進度與下週重點', taskType: 'routine', cycle: '每週',
+          trackerLevel: 'team', targetGroup: '技術group 1', targetTeam: '第1組', dueDate: nowTimestamp(42), linkUrl: '', trackMissing: true, createdBy: 'u_wang', createdAt: now, updatedAt: '', updatedBy: '',
           submissions: [
             { userId: 'u_admin', status: 'confirmed', note: '', rejectReason: '', submittedAt: now },
             { userId: 'u_wang', status: 'confirmed', note: '', rejectReason: '', submittedAt: now },
@@ -101,12 +101,12 @@
         },
         {
           id: 't04', title: '技術group 2 第1組設備校驗紀錄', desc: '確認技術group 2 第1組測試機台標籤與校驗日期', taskType: 'once', cycle: '單次',
-          trackerLevel: 'team', targetGroup: '技術group 2', targetTeam: '第1組', dueDate: nowTimestamp(96), trackMissing: true, createdBy: 'u_chang', createdAt: now, updatedAt: '', updatedBy: '',
+          trackerLevel: 'team', targetGroup: '技術group 2', targetTeam: '第1組', dueDate: nowTimestamp(96), linkUrl: '', trackMissing: true, createdBy: 'u_chang', createdAt: now, updatedAt: '', updatedBy: '',
           submissions: [],
         },
         {
           id: 't05', title: '部門設備盤點表', desc: '核對配發筆電與資產編號', taskType: 'routine', cycle: '每季',
-          trackerLevel: 'dept', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(168), trackMissing: false, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
+          trackerLevel: 'dept', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(168), linkUrl: '', trackMissing: false, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
           submissions: ['u_admin', 'u_wang', 'u_chen', 'u_chang', 'u_lee', 'u_wu'].map((id) => ({
             userId: id, status: 'confirmed', note: '', rejectReason: '', submittedAt: now,
           })),
@@ -174,24 +174,43 @@
     return pub;
   }
 
+  function isUserInDemoTaskScope(u, t) {
+    const tGroup = t.targetGroup || 'all';
+    const tTeam = t.targetTeam || 'all';
+    return (tGroup === 'all' || u.groupName === tGroup) && (tTeam === 'all' || u.teamName === tTeam);
+  }
+
+  function canDemoUserViewTask(u, t) {
+    if (!u || !t) return false;
+    if (u.role === 'admin') return true;
+    if (u.role === 'leader') {
+      if (t.createdBy === u.id) return true;
+      return isUserInDemoTaskScope(u, t);
+    }
+    return isUserInDemoTaskScope(u, t);
+  }
+
   function buildDemoBootstrap(db, userId) {
     const rawUser = db.users.find((u) => u.id === userId && u.active);
     if (!rawUser) return null;
+    const pubUser = stripDemoUser(rawUser);
     const activeMembers = db.users.filter((u) => u.active).map(stripDemoUser);
     const activeIdSet = new Set(activeMembers.map((m) => m.id));
-    const tasks = db.tasks.map((t) => {
-      const tTeam = t.targetTeam || 'all';
-      return {
-        ...t,
-        targetTeam: tTeam,
-        applicableUserIds: activeMembers
-          .filter((u) => (t.targetGroup === 'all' || u.groupName === t.targetGroup) && (tTeam === 'all' || u.teamName === tTeam))
-          .map((u) => u.id),
-      };
-    });
+    const tasks = db.tasks
+      .filter((t) => canDemoUserViewTask(pubUser, t))
+      .map((t) => {
+        const tTeam = t.targetTeam || 'all';
+        const safeLink = t.linkUrl ? sanitizeUrl(t.linkUrl) : '';
+        return {
+          ...t,
+          targetTeam: tTeam,
+          linkUrl: safeLink && safeLink !== '#' ? safeLink : '',
+          applicableUserIds: activeMembers.filter((u) => isUserInDemoTaskScope(u, t)).map((u) => u.id),
+        };
+      });
     const payload = {
       mode: 'demo',
-      user: stripDemoUser(rawUser),
+      user: pubUser,
       csrfToken: 'demo',
       settings: db.settings,
       members: activeMembers,
@@ -391,8 +410,14 @@
   }
 
   async createTask(payload) {
+    let cleanLink = '';
+    if (payload.linkUrl) {
+      const safe = sanitizeUrl(payload.linkUrl);
+      if (safe === null) throw new Error('作業連結格式不安全或不受支援');
+      cleanLink = safe === '#' ? '' : safe;
+    }
     if (this.mode === 'server') {
-      const res = await this.serverFetch('/api/tasks', { method: 'POST', body: payload });
+      const res = await this.serverFetch('/api/tasks', { method: 'POST', body: { ...payload, linkUrl: cleanLink } });
       return res.bootstrap;
     }
     const db = loadDemoDb();
@@ -400,9 +425,10 @@
     const me = db.users.find((u) => u.id === meId);
     const id = uid('t');
     const now = nowTimestamp();
+    const trackerLevel = me.role === 'leader' ? 'team' : (payload.trackerLevel || 'dept');
     const targetGroup = me.role === 'leader' ? me.groupName : (payload.targetGroup || 'all');
-    const targetTeam = me.role === 'leader' && me.teamName ? me.teamName : (targetGroup === 'all' ? 'all' : (payload.targetTeam || 'all'));
-    db.tasks.unshift({ ...payload, id, targetGroup, targetTeam, trackMissing: true, createdBy: me.id, createdAt: now, updatedAt: '', updatedBy: '', submissions: [] });
+    const targetTeam = me.role === 'leader' ? (me.teamName || 'all') : (targetGroup === 'all' ? 'all' : (payload.targetTeam || 'all'));
+    db.tasks.unshift({ ...payload, id, trackerLevel, targetGroup, targetTeam, linkUrl: cleanLink, trackMissing: true, createdBy: me.id, createdAt: now, updatedAt: '', updatedBy: '', submissions: [] });
     for (const u of db.users) {
       if (u.active && u.id !== me.id && (targetGroup === 'all' || u.groupName === targetGroup) && (targetTeam === 'all' || u.teamName === targetTeam)) {
         db.notifications.unshift({ id: uid('n'), userId: u.id, type: 'new_task', title: `新作業指派：${payload.title}`, body: `截止時間：${payload.dueDate || '未定'}。`, taskId: id, isRead: false, createdAt: now });
@@ -413,8 +439,21 @@
   }
 
   async updateTask(taskId, payload) {
+    let cleanLink;
+    if (payload.linkUrl !== undefined) {
+      if (!String(payload.linkUrl || '').trim()) {
+        cleanLink = '';
+      } else {
+        const safe = sanitizeUrl(payload.linkUrl);
+        if (safe === null) throw new Error('作業連結格式不安全或不受支援');
+        cleanLink = safe === '#' ? '' : safe;
+      }
+    }
     if (this.mode === 'server') {
-      const res = await this.serverFetch(`/api/tasks/${encodeURIComponent(taskId)}`, { method: 'PATCH', body: payload });
+      const res = await this.serverFetch(`/api/tasks/${encodeURIComponent(taskId)}`, {
+        method: 'PATCH',
+        body: cleanLink !== undefined ? { ...payload, linkUrl: cleanLink } : payload,
+      });
       return res.bootstrap;
     }
     const db = loadDemoDb();
@@ -430,6 +469,7 @@
     t.targetGroup = String(payload.targetGroup || '').trim() || 'all';
     t.targetTeam = t.targetGroup === 'all' ? 'all' : (String(payload.targetTeam || '').trim() || 'all');
     t.dueDate = String(payload.dueDate ?? '');
+    if (cleanLink !== undefined) t.linkUrl = cleanLink;
     t.updatedAt = nowTimestamp();
     t.updatedBy = me.displayName;
     saveDemoDb(db);
@@ -442,7 +482,12 @@
       return res.bootstrap;
     }
     const db = loadDemoDb();
-    db.tasks = db.tasks.filter((t) => t.id !== taskId);
+    const me = db.users.find((u) => u.id === getSessionUid());
+    const t = db.tasks.find((x) => x.id === taskId);
+    if (!t) throw new Error('找不到該作業項目');
+    if (me?.role !== 'admin' && t.createdBy !== me?.id) throw new Error('權限不足：僅管理員或建立該作業的主管可刪除');
+    db.tasks = db.tasks.filter((x) => x.id !== taskId);
+    db.views = (db.views || []).filter((v) => !(v.itemType === 'task' && v.itemId === taskId));
     saveDemoDb(db);
     return buildDemoBootstrap(db, getSessionUid());
   }
@@ -479,6 +524,20 @@
     return buildDemoBootstrap(db, me.id);
   }
 
+  async deleteAnnouncement(id) {
+    if (this.mode === 'server') {
+      const res = await this.serverFetch(`/api/announcements/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      return res.bootstrap;
+    }
+    const db = loadDemoDb();
+    const me = db.users.find((u) => u.id === getSessionUid());
+    if (!me || (me.role !== 'admin' && me.role !== 'leader')) throw new Error('權限不足');
+    db.announcements = db.announcements.filter((a) => a.id !== id);
+    db.views = (db.views || []).filter((v) => !(v.itemType === 'announcement' && v.itemId === id));
+    saveDemoDb(db);
+    return buildDemoBootstrap(db, me.id);
+  }
+
   async createLink(payload) {
     const valid = sanitizeUrl(payload.url || '#');
     if (valid === null) throw new Error('網址格式不安全或不受支援');
@@ -510,6 +569,20 @@
     l.url = valid;
     l.updatedAt = nowTimestamp();
     l.updatedBy = me.displayName;
+    saveDemoDb(db);
+    return buildDemoBootstrap(db, me.id);
+  }
+
+  async deleteLink(id) {
+    if (this.mode === 'server') {
+      const res = await this.serverFetch(`/api/links/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      return res.bootstrap;
+    }
+    const db = loadDemoDb();
+    const me = db.users.find((u) => u.id === getSessionUid());
+    if (!me || (me.role !== 'admin' && me.role !== 'leader')) throw new Error('權限不足');
+    db.links = db.links.filter((l) => l.id !== id);
+    db.views = (db.views || []).filter((v) => !(v.itemType === 'link' && v.itemId === id));
     saveDemoDb(db);
     return buildDemoBootstrap(db, me.id);
   }

@@ -129,6 +129,25 @@ function strField(val, { label, required = false, max = 200 } = {}) {
   return s;
 }
 
+function isUserInTaskScope(user, taskRow) {
+  const tGroup = taskRow.target_group || 'all';
+  const tTeam = taskRow.target_team || 'all';
+  const groupOk = tGroup === 'all' || user.groupName === tGroup;
+  const teamOk = tTeam === 'all' || user.teamName === tTeam;
+  return groupOk && teamOk;
+}
+
+function canUserViewTask(user, taskRow) {
+  if (!user || !taskRow) return false;
+  if (user.role === 'admin') return true;
+  if (user.role === 'leader') {
+    if (taskRow.created_by === user.id) return true;
+    return isUserInTaskScope(user, taskRow);
+  }
+  // member: strictly only tasks assigned to their own scope
+  return isUserInTaskScope(user, taskRow);
+}
+
 function buildBootstrapPayload(db, ctx) {
   const settings = getPortalSettings(db);
   const activeUsers = db
@@ -136,7 +155,10 @@ function buildBootstrapPayload(db, ctx) {
     .all()
     .map(sanitizeUserPublic);
 
-  const taskRows = db.prepare('SELECT * FROM tasks ORDER BY created_at DESC').all();
+  const taskRows = db
+    .prepare('SELECT * FROM tasks ORDER BY created_at DESC')
+    .all()
+    .filter((t) => canUserViewTask(ctx.user, t));
   const subRows = db.prepare('SELECT * FROM submissions').all();
 
   const subsByTask = new Map();
@@ -155,9 +177,8 @@ function buildBootstrapPayload(db, ctx) {
 
   const tasks = taskRows.map((t) => {
     const tTeam = t.target_team || 'all';
-    const applicable = activeUsers.filter(
-      (u) => (t.target_group === 'all' || u.groupName === t.target_group) && (tTeam === 'all' || u.teamName === tTeam)
-    );
+    const applicable = activeUsers.filter((u) => isUserInTaskScope(u, t));
+    const safeLink = t.link_url ? sanitizeUrl(t.link_url) : '';
     return {
       id: t.id,
       title: t.title,
@@ -168,6 +189,7 @@ function buildBootstrapPayload(db, ctx) {
       targetGroup: t.target_group,
       targetTeam: tTeam,
       dueDate: t.due_date,
+      linkUrl: safeLink && safeLink !== '#' ? safeLink : '',
       trackMissing: Boolean(t.track_missing),
       createdBy: t.created_by,
       createdAt: t.created_at,
@@ -265,7 +287,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const method = req.method.toUpperCase();
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.6.0' });
+    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.7.0' });
   }
 
   // Login (no prior session required)
@@ -392,11 +414,14 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
 
     const exists =
       itemType === 'task'
-        ? db.prepare('SELECT id FROM tasks WHERE id = ?').get(itemId)
+        ? db.prepare('SELECT * FROM tasks WHERE id = ?').get(itemId)
         : itemType === 'announcement'
           ? db.prepare('SELECT id FROM announcements WHERE id = ?').get(itemId)
           : db.prepare('SELECT id FROM links WHERE id = ?').get(itemId);
     if (!exists) throw new HttpError(404, '找不到對應的清單項目');
+    if (itemType === 'task' && !canUserViewTask(ctx.user, exists)) {
+      throw new HttpError(403, '權限不足：無法檢視非所屬層級或組別的作業');
+    }
 
     const now = nowIsoMinute();
     db.prepare(
@@ -430,7 +455,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const taskId = decodeURIComponent(submitMatch[1]);
     const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
     if (!task) throw new HttpError(404, '找不到該作業項目');
-    if (task.target_group !== 'all' && task.target_group !== ctx.user.groupName) {
+    if (!isUserInTaskScope(ctx.user, task)) {
       throw new HttpError(403, '此作業不屬於你的所屬組別');
     }
 
@@ -596,26 +621,40 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const desc = strField(body.desc, { label: '作業說明', required: false, max: 500 });
     const taskType = body.taskType === 'once' ? 'once' : 'routine';
     const cycle = strField(body.cycle, { label: '週期', required: false, max: 30 }) || (taskType === 'once' ? '單次' : '每月');
-    const trackerLevel = ['dept', 'team', 'both'].includes(body.trackerLevel) ? body.trackerLevel : 'dept';
+    const trackerLevel =
+      ctx.user.role === 'leader'
+        ? 'team'
+        : ['dept', 'team', 'both'].includes(body.trackerLevel)
+          ? body.trackerLevel
+          : 'dept';
     const targetGroup =
       ctx.user.role === 'leader'
         ? ctx.user.groupName
         : strField(body.targetGroup, { label: '適用 Group', required: false, max: 40 }) || 'all';
     const targetTeam =
-      ctx.user.role === 'leader' && ctx.user.teamName
-        ? ctx.user.teamName
+      ctx.user.role === 'leader'
+        ? ctx.user.teamName || 'all'
         : targetGroup === 'all'
           ? 'all'
           : strField(body.targetTeam, { label: '適用組別', required: false, max: 40 }) || 'all';
     const dueDate = strField(body.dueDate, { label: '截止時間', required: false, max: 30 });
+    const rawLink = strField(body.linkUrl, { label: '作業連結', required: false, max: 500 });
+    let linkUrl = '';
+    if (rawLink) {
+      const safe = sanitizeUrl(rawLink);
+      if (safe === null) {
+        throw new HttpError(400, '作業連結格式不安全或不受支援（僅允許 https://、http://、mailto:、file:// 或相對路徑）');
+      }
+      linkUrl = safe === '#' ? '' : safe;
+    }
     const trackMissing = body.trackMissing === false ? 0 : 1;
 
     const id = newId('t');
     const now = nowIsoMinute();
     db.prepare(
-      `INSERT INTO tasks (id, title, description, task_type, cycle, tracker_level, target_group, target_team, due_date, track_missing, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(id, title, desc, taskType, cycle, trackerLevel, targetGroup, targetTeam, dueDate, trackMissing, ctx.user.id, now);
+      `INSERT INTO tasks (id, title, description, task_type, cycle, tracker_level, target_group, target_team, due_date, link_url, track_missing, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, title, desc, taskType, cycle, trackerLevel, targetGroup, targetTeam, dueDate, linkUrl, trackMissing, ctx.user.id, now);
 
     // Notify applicable members of new task
     const members = db
@@ -659,14 +698,27 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
         ? 'all'
         : strField(body.targetTeam ?? existing.target_team ?? 'all', { label: '適用組別', required: false, max: 40 }) || 'all';
     const dueDate = strField(body.dueDate ?? existing.due_date, { label: '截止時間', required: false, max: 30 });
+    let linkUrl = existing.link_url || '';
+    if (body.linkUrl !== undefined) {
+      const rawLink = strField(body.linkUrl, { label: '作業連結', required: false, max: 500 });
+      if (!rawLink) {
+        linkUrl = '';
+      } else {
+        const safe = sanitizeUrl(rawLink);
+        if (safe === null) {
+          throw new HttpError(400, '作業連結格式不安全或不受支援（僅允許 https://、http://、mailto:、file:// 或相對路徑）');
+        }
+        linkUrl = safe === '#' ? '' : safe;
+      }
+    }
     const trackMissing = body.trackMissing !== undefined ? (body.trackMissing ? 1 : 0) : existing.track_missing;
     const now = nowIsoMinute();
 
     db.prepare(
       `UPDATE tasks
-       SET title = ?, description = ?, task_type = ?, cycle = ?, tracker_level = ?, target_group = ?, target_team = ?, due_date = ?, track_missing = ?, updated_at = ?, updated_by = ?
+       SET title = ?, description = ?, task_type = ?, cycle = ?, tracker_level = ?, target_group = ?, target_team = ?, due_date = ?, link_url = ?, track_missing = ?, updated_at = ?, updated_by = ?
        WHERE id = ?`
-    ).run(title, desc, taskType, cycle, trackerLevel, targetGroup, targetTeam, dueDate, trackMissing, now, ctx.user.displayName, taskId);
+    ).run(title, desc, taskType, cycle, trackerLevel, targetGroup, targetTeam, dueDate, linkUrl, trackMissing, now, ctx.user.displayName, taskId);
 
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
@@ -674,6 +726,11 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   if (method === 'DELETE' && taskIdMatch) {
     assertManager(ctx);
     const taskId = decodeURIComponent(taskIdMatch[1]);
+    const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
+    if (!existing) throw new HttpError(404, '找不到該作業項目');
+    if (ctx.user.role !== 'admin' && existing.created_by !== ctx.user.id) {
+      throw new HttpError(403, '權限不足：僅管理員或建立該作業的主管可刪除');
+    }
     db.prepare('DELETE FROM tasks WHERE id = ?').run(taskId);
     db.prepare("DELETE FROM item_views WHERE item_type = 'task' AND item_id = ?").run(taskId);
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
