@@ -9,6 +9,7 @@
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="styles.css">
   <script src="roster.js" defer></script>
+  <script src="site-text.js" defer></script>
   <script src="api.js" defer></script>
   <script src="app.js" defer></script>
 </head>
@@ -21,15 +22,21 @@
     </div>
   </div>
 
+  <!-- Admin inline text-edit mode banner -->
+  <div class="text-edit-banner hidden" id="textEditBanner" role="status">
+    <span class="text-sm"><strong>編輯文字模式已開啟：</strong>直接點擊頁面上帶虛線框的標題、分頁或說明即可修改（登入頁與彈窗文字可至「審核與管理 → 網站顯示文字設定」調整）。</span>
+    <button class="btn btn-xs btn-ink" id="btnExitTextEdit" type="button">完成並退出編輯模式</button>
+  </div>
+
   <!-- ==================== LOGIN SCREEN ==================== -->
   <main class="login-shell" id="loginView">
     <section class="login-card" aria-labelledby="loginHeading">
       <div class="login-brand">
-        <span class="brand-mark">INTRANET</span>
-        <h1 class="login-title" id="loginHeading">DT首頁 員工登入</h1>
+        <span class="brand-mark" data-site-text="brandMark">INTRANET</span>
+        <h1 class="login-title" id="loginHeading" data-site-text="loginTitle">技術部 線上作業追蹤</h1>
       </div>
-      <p class="text-sm muted mb-12">
-        使用公司內網專屬帳號登入（不連線外網帳號），登入後即可查看個人作業追蹤與到期自動提醒通知。
+      <p class="text-sm muted mb-12" data-site-text="loginSub">
+        公司內網獨立認證系統（無需外網帳號）
       </p>
 
       <form id="loginForm" novalidate>
@@ -63,13 +70,14 @@
     <header class="masthead">
       <div class="masthead-inner">
         <div class="brand-group">
-          <span class="brand-mark">INTRANET</span>
-          <h1 class="brand-title" id="deptName">DT首頁</h1>
-          <span class="brand-sub" id="deptSubtitle">個人化作業追蹤・自動提醒・公司內網入口</span>
+          <span class="brand-mark" data-site-text="brandMark">INTRANET</span>
+          <h1 class="brand-title" id="deptName" data-site-text="deptName">技術部</h1>
+          <span class="brand-sub" id="deptSubtitle" data-site-text="subtitle">技術部 6 Group・30 組｜個人化作業追蹤・自動提醒・公司內網入口</span>
         </div>
         <div class="masthead-actions">
           <span class="user-pill" id="userPill"></span>
           <div class="flex-row-sm">
+            <button class="btn btn-sm hidden" id="btnToggleTextEdit" type="button">編輯文字</button>
             <button class="btn btn-sm notif-bell-btn" id="btnOpenNotifications" type="button" aria-label="開啟個人通知中心">
               通知 <span class="notif-dot hidden" id="notifUnreadBadge">0</span>
             </button>
@@ -82,19 +90,19 @@
       <nav class="tab-bar" aria-label="主要分頁">
         <div class="tab-bar-inner" role="tablist">
           <button class="nav-tab active" id="tab-my" role="tab" aria-selected="true" aria-controls="panel-my" data-tab="my" type="button">
-            我的作業追蹤 <span class="tab-badge" id="badgeMyTodo">0</span>
+            <span data-site-text="tabMy">我的作業追蹤</span> <span class="tab-badge" id="badgeMyTodo">0</span>
           </button>
           <button class="nav-tab" id="tab-team" role="tab" aria-selected="false" aria-controls="panel-team" data-tab="team" type="button">
-            部門／團隊總覽 <span class="tab-badge" id="badgeTeamOpen">0</span>
+            <span data-site-text="tabTeam">部門／團隊總覽</span> <span class="tab-badge" id="badgeTeamOpen">0</span>
           </button>
           <button class="nav-tab" id="tab-notices" role="tab" aria-selected="false" aria-controls="panel-notices" data-tab="notices" type="button">
-            部門公告 <span class="tab-badge" id="badgeNotices">0</span>
+            <span data-site-text="tabNotices">部門公告</span> <span class="tab-badge" id="badgeNotices">0</span>
           </button>
           <button class="nav-tab" id="tab-links" role="tab" aria-selected="false" aria-controls="panel-links" data-tab="links" type="button">
-            常用連結 <span class="tab-badge" id="badgeLinks">0</span>
+            <span data-site-text="tabLinks">常用連結</span> <span class="tab-badge" id="badgeLinks">0</span>
           </button>
           <button class="nav-tab hidden" id="tab-manage" role="tab" aria-selected="false" aria-controls="panel-manage" data-tab="manage" type="button">
-            審核與管理 <span class="tab-badge amber" id="badgeManagePending">0</span>
+            <span data-site-text="tabManage">審核與管理</span> <span class="tab-badge amber" id="badgeManagePending">0</span>
           </button>
         </div>
       </nav>
@@ -141,8 +149,8 @@
         <div class="section">
           <div class="section-head">
             <div>
-              <div class="section-title">我的個人作業清單</div>
-              <div class="section-sub">僅列出指派給全體或你所屬組別的作業，依急迫度自動排序</div>
+              <div class="section-title" data-site-text="mySectionTitle">我的個人作業清單</div>
+              <div class="section-sub" data-site-text="mySectionSub">點選「檢視詳情並回報」詳閱滿 10 秒後即可回報繳交；系統會自動追蹤並通知主管</div>
             </div>
             <div class="flex-row-sm">
               <button class="btn btn-sm" id="btnTriggerReminderNow" type="button">檢視急件提醒彈窗</button>
@@ -173,8 +181,8 @@
         <div class="section">
           <div class="section-head">
             <div>
-              <div class="section-title">部門與團隊作業總覽</div>
-              <div class="section-sub">檢視各組繳交進度與未交名單；主管與管理員可直接發送系統催繳通知</div>
+              <div class="section-title" data-site-text="teamSectionTitle">部門／團隊作業追蹤總覽</div>
+              <div class="section-sub" data-site-text="teamSectionSub">檢視各組繳交進度與未交名單；主管與管理員可直接發送系統催繳通知</div>
             </div>
             <span class="section-sub" id="teamCountHint">共 0 筆</span>
           </div>
@@ -215,7 +223,7 @@
       <section class="tab-panel" id="panel-notices" role="tabpanel" aria-labelledby="tab-notices">
         <div class="section">
           <div class="section-head">
-            <div class="section-title">部門公告欄</div>
+            <div class="section-title" data-site-text="noticesSectionTitle">部門公告欄</div>
             <input class="search-input" id="noticeSearch" type="search" aria-label="搜尋公告" placeholder="搜尋公告…">
           </div>
           <div id="noticeList"></div>
@@ -226,7 +234,7 @@
       <section class="tab-panel" id="panel-links" role="tabpanel" aria-labelledby="tab-links">
         <div class="section">
           <div class="section-head">
-            <div class="section-title">常用檔案與表單連結</div>
+            <div class="section-title" data-site-text="linksSectionTitle">常用檔案與表單連結</div>
           </div>
           <div class="links-grid" id="linksGrid"></div>
         </div>
@@ -238,7 +246,7 @@
         <div class="section">
           <div class="section-head">
             <div>
-              <div class="section-title">待審核回報佇列</div>
+              <div class="section-title" data-site-text="manageQueueTitle">待審核回報佇列</div>
               <div class="section-sub">核准或退回同仁繳交後，系統將自動發送個人通知給該位同仁</div>
             </div>
           </div>
@@ -249,7 +257,7 @@
         <div class="section">
           <div class="section-head">
             <div>
-              <div class="section-title">各清單瀏覽紀錄總覽（誰有看過／誰沒看過）</div>
+              <div class="section-title" data-site-text="manageViewsTitle">各清單瀏覽紀錄總覽（誰有看過／誰沒看過）</div>
               <div class="section-sub">紀錄每位同仁點擊瀏覽作業、部門公告與常用連結的首次／最近時間與次數</div>
             </div>
             <div class="filter-group">
@@ -443,19 +451,44 @@
             </div>
           </div>
         </div>
+
+        <!-- Admin-only Customizable Site Text (Plan 1 + Plan 2 entry) -->
+        <div class="section hidden" id="adminSiteTextSection">
+          <div class="section-head">
+            <div>
+              <div class="section-title">網站顯示文字設定（僅管理員・合併版）</div>
+              <div class="section-sub">可在此一次維護全站文字（含登入頁與提醒彈窗），或點「開啟畫面點擊編輯」直接點頁面文字修改</div>
+            </div>
+            <div class="flex-row-sm">
+              <button class="btn btn-xs btn-ink" id="btnEnterInlineTextEdit" type="button">開啟畫面點擊編輯</button>
+              <button class="btn btn-xs" id="btnExportSiteText" type="button">匯出 JSON</button>
+              <button class="btn btn-xs" id="btnImportSiteText" type="button">匯入 JSON</button>
+              <input class="hidden" id="siteTextImportInput" type="file" accept="application/json,.json">
+            </div>
+          </div>
+          <div class="section-body">
+            <form id="siteTextForm">
+              <div id="siteTextFormBody"></div>
+              <div class="flex-between mt-10">
+                <button class="btn btn-sm btn-danger" id="btnResetSiteText" type="button">一鍵恢復全部預設文字</button>
+                <button class="btn btn-sm btn-primary" id="btnSaveAllSiteText" type="submit">儲存全部文字設定</button>
+              </div>
+            </form>
+          </div>
+        </div>
       </section>
     </main>
 
     <footer class="footer">
-      <span id="footerInfo">DT首頁 內網線上版 · v1.0.0</span>
-      <span>100% 內網獨立認證・零外網帳號依賴</span>
+      <span id="footerInfo">技術部 · v1.8.0</span>
+      <span data-site-text="footerNote">100% 內網獨立認證・零外網帳號依賴</span>
     </footer>
   </div>
 
   <!-- ==================== DIALOG 1: AUTO REMINDER POPUP ==================== -->
   <dialog class="portal-dialog" id="autoReminderDialog" aria-labelledby="autoReminderTitle">
     <div class="modal-head modal-head--alert">
-      <span id="autoReminderTitle">個人作業繳交提醒</span>
+      <span id="autoReminderTitle" data-site-text="autoReminderTitle">個人作業繳交提醒</span>
       <button class="btn btn-xs" id="btnCloseAutoReminder" type="button">關閉</button>
     </div>
     <div class="modal-body">
@@ -692,6 +725,29 @@
       <div class="modal-foot">
         <button class="btn btn-sm" id="btnCancelEditContent" type="button">取消</button>
         <button class="btn btn-sm btn-primary" id="btnSaveEditContent" type="submit">儲存變更</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ==================== DIALOG 8: QUICK INLINE SITE TEXT EDIT (ADMIN) ==================== -->
+  <dialog class="portal-dialog" id="quickTextEditDialog" aria-labelledby="quickTextEditTitle">
+    <div class="modal-head">
+      <span id="quickTextEditTitle">編輯頁面文字</span>
+      <button class="btn btn-xs" id="btnCloseQuickTextEdit" type="button">關閉</button>
+    </div>
+    <form id="quickTextEditForm">
+      <div class="modal-body">
+        <div class="text-xs muted mb-8" id="quickTextEditHint"></div>
+        <div class="field">
+          <label for="quickTextInput" id="quickTextLabel">文字內容</label>
+          <input id="quickTextInput" type="text">
+        </div>
+        <div class="text-xs muted" id="quickTextDefaultPreview"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-sm" id="btnQuickTextReset" type="button">恢復此項預設</button>
+        <button class="btn btn-sm" id="btnCancelQuickTextEdit" type="button">取消</button>
+        <button class="btn btn-sm btn-primary" id="btnSaveQuickTextEdit" type="submit">套用並儲存</button>
       </div>
     </form>
   </dialog>

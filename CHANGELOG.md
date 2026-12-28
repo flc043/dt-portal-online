@@ -3,6 +3,14 @@
 All notable changes to `dt-portal-online` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) and [Semantic Versioning](https://semver.org/lang/zh-TW/).
 
+## [1.8.0] - 2026-12-28
+### Added
+- **管理員自訂網站顯示文字（合併版：後台集中表單 ＋ 畫面點擊即改）**：
+  - 新增前後端共用文字結構定義檔 `public/site-text.js`（涵蓋全站 22 項常用顯示文字，分 4 大類：標題與品牌、分頁與區塊標題、登入頁文案、提醒與提示文字），完全相容內網 SQLite 伺服器、GitHub Pages 線上體驗與直接雙擊 `index.html` 離線模式。
+  - **方式一（後台表單）**：系統管理員於「審核與管理 → 網站顯示文字設定」可一次編輯全站所有文字（包含未登入時的登入頁標題與提醒彈窗），並提供 **JSON 匯出／匯入備份**與**一鍵恢復全部預設文字**。
+  - **方式二（畫面點擊即改）**：系統管理員於頁首點擊「編輯文字」進入即時編輯模式後，頁面上所有可自訂文字會顯示虛線外框，直接點擊任何文字即可跳出快捷編輯視窗即時套用或恢復單項預設。
+  - 升級 `PATCH /api/settings`（僅限管理員＋CSRF＋欄位白名單與字數驗證＋`{ reset: true }` 重設），並讓未登入時的 `GET /api/auth/session` 回傳公開顯示文字設定，使登入頁也能即時反映管理員自訂文案。
+
 ## [1.7.0] - 2026-12-28
 ### Added
 - **作業直接連結**：新增與編輯作業時皆可填入「作業直接連結」（經 URL 協議白名單驗證），同仁於卡片與作業詳情視窗可一鍵前往對應表單或上傳頁面。

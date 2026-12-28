@@ -8,16 +8,18 @@ import vm from 'node:vm';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword } from './auth.mjs';
 
-function loadSharedRoster() {
-  const rosterPath = path.resolve(import.meta.dirname, '../public/roster.js');
-  const code = fs.readFileSync(rosterPath, 'utf8');
+function loadSharedScript(relPath, globalKey) {
+  const fullPath = path.resolve(import.meta.dirname, relPath);
+  const code = fs.readFileSync(fullPath, 'utf8');
   const sandbox = {};
   sandbox.globalThis = sandbox;
-  vm.runInNewContext(code, sandbox, { filename: 'roster.js' });
-  return sandbox.DTPortalRoster;
+  vm.runInNewContext(code, sandbox, { filename: path.basename(fullPath) });
+  return sandbox[globalKey];
 }
 
-const { DEPT_NAME, generateTechDeptRoster } = loadSharedRoster();
+const { DEPT_NAME, generateTechDeptRoster } = loadSharedScript('../public/roster.js', 'DTPortalRoster');
+const { SCHEMA: SITE_TEXT_SCHEMA, DEFAULT_TEXT: DEFAULT_SITE_TEXT } = loadSharedScript('../public/site-text.js', 'DTPortalSiteText');
+export { SITE_TEXT_SCHEMA, DEFAULT_SITE_TEXT };
 
 export function pad2(n) {
   return String(n).padStart(2, '0');
@@ -218,7 +220,7 @@ function seedInitialData(db, adminInitPassword) {
     insertSetting.run('deptName', DEPT_NAME);
     insertSetting.run('subtitle', '技術部 6 Group・30 組｜個人化作業追蹤・自動提醒・公司內網入口');
     insertSetting.run('updatedBy', '技術部行政窗口');
-    insertSetting.run('version', '1.7.0');
+    insertSetting.run('version', '1.8.0');
 
     const insertUser = db.prepare(`
       INSERT INTO users (id, username, display_name, group_name, team_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
@@ -336,7 +338,7 @@ function seedInitialData(db, adminInitPassword) {
 
 export function getPortalSettings(db) {
   const rows = db.prepare('SELECT key, value FROM settings').all();
-  const obj = { deptName: DEPT_NAME, subtitle: '技術部 6 Group・30 組｜個人化作業追蹤・自動提醒・公司內網入口', updatedBy: '技術部行政窗口', version: '1.5.0' };
+  const obj = { ...DEFAULT_SITE_TEXT, version: '1.8.0' };
   for (const r of rows) obj[r.key] = r.value;
   return obj;
 }

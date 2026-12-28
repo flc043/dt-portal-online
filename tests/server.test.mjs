@@ -488,9 +488,68 @@ describe('dt-portal-online server & security suite', () => {
     assert(!delNotice.json.bootstrap.announcements.some((a) => a.id === createdNotice.id));
   });
 
+  it('allows admin to customize and reset site display text and exposes it to login screen', async () => {
+    const admin = await loginAs('makoto', 'Admin@2026');
+    const lee = await loginAs('lee', 'Member@2026');
+
+    // Non-admin cannot update site display text
+    const denied = await req('/api/settings', {
+      method: 'PATCH',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { deptName: '未授權部門' },
+    });
+    assert.equal(denied.res.status, 403);
+
+    // Admin updates multiple display text fields (header, login page, tab, read gate)
+    const updated = await req('/api/settings', {
+      method: 'PATCH',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: {
+        deptName: '研發技術處',
+        loginTitle: '研發技術處・作業平台',
+        tabMy: '待辦作業清單',
+        readGatePrefix: '請先完整閱讀說明再回報',
+      },
+    });
+    assert.equal(updated.res.status, 200);
+    assert.equal(updated.json.bootstrap.settings.deptName, '研發技術處');
+    assert.equal(updated.json.bootstrap.settings.loginTitle, '研發技術處・作業平台');
+    assert.equal(updated.json.bootstrap.settings.tabMy, '待辦作業清單');
+    assert.equal(updated.json.bootstrap.settings.readGatePrefix, '請先完整閱讀說明再回報');
+
+    // Unauthenticated /api/auth/session returns updated settings so login screen renders custom text
+    const pubSess = await req('/api/auth/session');
+    assert.equal(pubSess.res.status, 200);
+    assert.equal(pubSess.json.authenticated, false);
+    assert.equal(pubSess.json.settings.deptName, '研發技術處');
+    assert.equal(pubSess.json.settings.loginTitle, '研發技術處・作業平台');
+
+    // Validation rejects empty required field
+    const emptyReq = await req('/api/settings', {
+      method: 'PATCH',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { deptName: '   ' },
+    });
+    assert.equal(emptyReq.res.status, 400);
+
+    // Reset restores defaults
+    const resetRes = await req('/api/settings', {
+      method: 'PATCH',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { reset: true },
+    });
+    assert.equal(resetRes.res.status, 200);
+    assert.equal(resetRes.json.bootstrap.settings.deptName, '技術部');
+    assert.equal(resetRes.json.bootstrap.settings.loginTitle, '技術部 線上作業追蹤');
+  });
+
   it('has clean JS syntax across all public modules', () => {
     const root = path.resolve(import.meta.dirname, '..');
-    for (const rel of ['public/roster.js', 'public/api.js', 'public/app.js']) {
+    for (const rel of ['public/roster.js', 'public/site-text.js', 'public/api.js', 'public/app.js']) {
       const src = fs.readFileSync(path.join(root, rel), 'utf8');
       assert(!/\bvar\s+/.test(src), `${rel} uses legacy var`);
       assert(!/style\s*=\s*["']/.test(src), `${rel} emits inline style=`);

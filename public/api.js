@@ -7,9 +7,10 @@
 (() => {
   'use strict';
 
-  const { DEPT_NAME, generateTechDeptRoster } = globalThis.DTPortalRoster;
+  const { generateTechDeptRoster } = globalThis.DTPortalRoster;
+  const { SCHEMA: SITE_TEXT_SCHEMA, DEFAULT_TEXT: DEFAULT_SITE_TEXT } = globalThis.DTPortalSiteText;
 
-  const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_7';
+  const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_8';
   const DEMO_SESSION_KEY = 'dt_portal_online_demo_uid_v1';
   let memoryDemoDb = null;
   let memorySessionUid = null;
@@ -64,10 +65,8 @@
     }));
     return {
       settings: {
-        deptName: DEPT_NAME,
-        subtitle: '技術部 6 Group・30 組｜個人化作業追蹤・自動提醒・公司內網入口',
-        updatedBy: '技術部行政窗口',
-        version: '1.7.0',
+        ...DEFAULT_SITE_TEXT,
+        version: '1.8.0',
       },
       users,
       tasks: [
@@ -212,7 +211,7 @@
       mode: 'demo',
       user: pubUser,
       csrfToken: 'demo',
-      settings: db.settings,
+      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}) },
       members: activeMembers,
       tasks,
       notifications: db.notifications.filter((n) => n.userId === rawUser.id),
@@ -230,6 +229,15 @@
     constructor() {
       this.mode = 'detecting'; // 'server' | 'demo'
       this.csrfToken = '';
+      this.publicSettings = { ...DEFAULT_SITE_TEXT };
+    }
+
+    getPublicSettings() {
+      if (this.mode === 'demo') {
+        const db = loadDemoDb();
+        return { ...DEFAULT_SITE_TEXT, ...(db.settings || {}) };
+      }
+      return { ...DEFAULT_SITE_TEXT, ...(this.publicSettings || {}) };
     }
 
     async detectMode() {
@@ -277,14 +285,18 @@
     if (this.mode === 'server') {
       try {
         const res = await this.serverFetch('/api/auth/session');
+        if (res.settings) this.publicSettings = res.settings;
+        if (res.bootstrap?.settings) this.publicSettings = res.bootstrap.settings;
         return res.authenticated ? res.bootstrap : null;
       } catch {
         return null;
       }
     }
+    const db = loadDemoDb();
+    this.publicSettings = { ...DEFAULT_SITE_TEXT, ...(db.settings || {}) };
     const uidSaved = getSessionUid();
     if (!uidSaved) return null;
-    return buildDemoBootstrap(loadDemoDb(), uidSaved);
+    return buildDemoBootstrap(db, uidSaved);
   }
 
   async login(username, password) {
@@ -661,6 +673,32 @@
     u.demoPass = newPassword;
     saveDemoDb(db);
     return { ok: true };
+  }
+  async updateSettings(payload) {
+    if (this.mode === 'server') {
+      const res = await this.serverFetch('/api/settings', { method: 'PATCH', body: payload });
+      if (res.bootstrap?.settings) this.publicSettings = res.bootstrap.settings;
+      return res.bootstrap;
+    }
+    const db = loadDemoDb();
+    const me = db.users.find((u) => u.id === getSessionUid());
+    if (!me || me.role !== 'admin') throw new Error('權限不足：僅限系統管理員編輯網站顯示文字');
+    if (!db.settings) db.settings = { ...DEFAULT_SITE_TEXT, version: '1.8.0' };
+    if (payload && payload.reset === true) {
+      db.settings = { ...DEFAULT_SITE_TEXT, version: db.settings.version || '1.8.0' };
+    } else {
+      for (const field of SITE_TEXT_SCHEMA) {
+        if (payload[field.key] !== undefined) {
+          const val = String(payload[field.key] ?? '').trim();
+          if (field.required && !val) throw new Error(`請填寫${field.label}`);
+          if (val.length > field.max) throw new Error(`${field.label}長度不可超過 ${field.max} 字`);
+          db.settings[field.key] = val;
+        }
+      }
+    }
+    this.publicSettings = { ...DEFAULT_SITE_TEXT, ...db.settings };
+    saveDemoDb(db);
+    return buildDemoBootstrap(db, me.id);
   }
 }
 
