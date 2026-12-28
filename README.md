@@ -1,4 +1,4 @@
-# 技術部線上作業追蹤系統（`dt-portal-online` v1.8.0）
+# 技術部線上作業追蹤系統（`dt-portal-online` v1.8.1）
 
 專為**公司內網獨立部署**設計的線上作業追蹤與個人化通知系統，**不使用任何外網帳號（無 Google／Firebase／外部 OAuth 依賴）、零第三方 npm 套件、零外部 CDN**；同時支援**直接雙擊 `index.html` 離線開啟**與部署至 **GitHub Pages** 提供線上即時操作體驗。
 

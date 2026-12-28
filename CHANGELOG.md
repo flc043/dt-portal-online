@@ -3,6 +3,31 @@
 All notable changes to `dt-portal-online` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) and [Semantic Versioning](https://semver.org/lang/zh-TW/).
 
+## [1.8.1] - 2026-12-28
+### Security
+- **團隊組別層級隔離修補（催繳、審核、提交通知、點閱隱私）**：
+  - 修補 `POST /api/tasks/:id/chase`（與離線模式 `sendChase`）漏判 `target_team`／主管 `team_name` 與作業可見權限的問題，防止單組作業催繳誤發整個 Group 或遭同 Group 他組主管越權觸發。
+  - 修補 `POST /api/tasks/:id/review`（與離線模式 `reviewSubmission`、前端待審核佇列）未隔離同 Group 不同組別與作業適用範圍的問題，確保團隊主管僅可審核自己組內成員於可見作業的繳交。
+  - 修補 `/api/bootstrap`（與離線模式）`views` 清單未過濾隱藏作業的問題，防止跨組隱藏作業的點閱紀錄外洩。
+  - 統一 `DELETE /api/announcements/:id` 與 `DELETE /api/links/:id`（含離線模式）權限為僅限 `admin`（與 `PATCH` 及前端介面一致），並於目標不存在時回傳 `404`。
+- **CLI 自動載入 `.env` 設定**：於 `server/index.mjs` 新增零依賴 `.env` 載入器（不覆寫外部已設定環境變數），確保直接以 `node server/index.mjs`、`npm start` 或本地啟動腳本啟動時能正確套用 `.env` 內的 `HOST` 與 `ADMIN_INIT_PASSWORD`。
+- **登出與換帳號 UI 狀態完整清理**：修補管理員於「審核與管理」分頁登出後，一般同仁登入會殘留管理後台分頁與 DOM 畫面的問題，並同步關閉開啟中的彈窗與 10 秒詳閱計時器。
+
+### Fixed
+- **提交作業通知精準化**：同仁回報繳交時僅通知系統管理員與該同仁所屬組別之團隊主管，不再誤發給同 Group 其他組主管；同步修正初始種子資料 `t03` 繳交歸屬。
+- **網站顯示文字設定防部分寫入與防清空**：
+  - `PATCH /api/settings`（含離線模式）改為先驗證全部欄位後再以交易一次寫入，避免部分欄位驗證失敗時已寫入其餘欄位。
+  - 管理後台「網站顯示文字設定」表單新增 `siteTextDirty` 保護，避免 5 分鐘自動輪詢或篩選操作清空尚未儲存的文字輸入。
+- **編輯與離線模式體驗修補**：
+  - 離線模式核准／退回繳交時改為保留同仁原本填寫的 `note`。
+  - 作業直接連結欄位（`#mTaskLinkUrl`、`#eTaskLinkUrl`）改為 `type="text"`，避免瀏覽器原生驗證擋下相對路徑（如 `/docs/sop.pdf`）。
+  - 管理員於新增／編輯作業選擇「全體技術部」時，自動重設並鎖定組別下拉選單。
+  - `PATCH /api/users/:id` 管理員更新自己資料時即時刷新回傳的 `bootstrap.user` 物件，並先驗證 `resetPassword` 再寫入資料庫。
+- **HTTP 邊界與啟動腳本修補**：
+  - 所有路徑與靜態檔 `decodeURIComponent` 加入 `try/catch`，畸形編碼回傳 `400` 而非 `500`。
+  - 靜態檔 `HEAD` 請求補上 `Content-Length` 且不寫入回應 Body；`readJsonBody` 超過 256KB 時穩定回傳 `413`。
+  - `start-local.sh` 與 `啟動本地伺服器.bat` 將 Node.js 最低版本檢查修正為 `>= 22.5.0`（符合 `node:sqlite` 需求）。
+
 ## [1.8.0] - 2026-12-28
 ### Added
 - **管理員自訂網站顯示文字（合併版：後台集中表單 ＋ 畫面點擊即改）**：

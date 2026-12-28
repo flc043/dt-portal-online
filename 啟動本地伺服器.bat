@@ -17,9 +17,9 @@ if errorlevel 1 (
   exit /b 1
 )
 
-node -e "process.exit(parseInt(process.versions.node, 10) >= 22 ? 0 : 1)"
+node -e "const [maj, min] = process.versions.node.split('.').map(Number); process.exit(maj > 22 || (maj === 22 && min >= 5) ? 0 : 1)"
 if errorlevel 1 (
-  echo [錯誤] 目前 Node.js 版本過舊（需要 Node.js 22 以上以支援內建 SQLite）。
+  echo [錯誤] 目前 Node.js 版本過舊（需要 Node.js 22.5.0 以上以支援內建 SQLite）。
   node -v
   echo 請至 https://nodejs.org/ 更新至 Node.js 22 LTS 以上版本。
   echo.

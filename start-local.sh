@@ -12,8 +12,8 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
-if ! node -e "process.exit(parseInt(process.versions.node, 10) >= 22 ? 0 : 1)"; then
-  echo "[錯誤] 目前 Node.js 版本過舊（$(node -v)），需要 Node.js 22 以上版本。"
+if ! node -e "const [maj, min] = process.versions.node.split('.').map(Number); process.exit(maj > 22 || (maj === 22 && min >= 5) ? 0 : 1)"; then
+  echo "[錯誤] 目前 Node.js 版本過舊（$(node -v)），需要 Node.js 22.5.0 以上版本以支援內建 SQLite。"
   exit 1
 fi
 

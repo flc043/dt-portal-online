@@ -220,7 +220,7 @@ function seedInitialData(db, adminInitPassword) {
     insertSetting.run('deptName', DEPT_NAME);
     insertSetting.run('subtitle', '技術部 6 Group・30 組｜個人化作業追蹤・自動提醒・公司內網入口');
     insertSetting.run('updatedBy', '技術部行政窗口');
-    insertSetting.run('version', '1.8.0');
+    insertSetting.run('version', '1.8.1');
 
     const insertUser = db.prepare(`
       INSERT INTO users (id, username, display_name, group_name, team_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
@@ -271,9 +271,8 @@ function seedInitialData(db, adminInitPassword) {
     ['t02', 'u_admin', 'confirmed', '測驗 100 分', '', now, 'u_admin', now],
     ['t02', 'u_wang', 'confirmed', '完成編號 #A8821', '', now, 'u_admin', now],
     ['t02', 'u_chang', 'rejected', '已補考', '截圖未包含個人工號，請重新確認並回報', now, 'u_admin', now],
-    ['t03', 'u_admin', 'confirmed', '', '', now, 'u_admin', now],
     ['t03', 'u_wang', 'confirmed', '', '', now, 'u_admin', now],
-    ['t03', 'u_wu', 'pending', '已上傳至週報夾', '', now, null, ''],
+    ['t03', 'u_chen', 'pending', '已上傳至週報夾', '', now, null, ''],
     ['t05', 'u_admin', 'confirmed', '', '', now, 'u_admin', now],
     ['t05', 'u_wang', 'confirmed', '', '', now, 'u_admin', now],
     ['t05', 'u_chen', 'confirmed', '', '', now, 'u_admin', now],
@@ -291,7 +290,7 @@ function seedInitialData(db, adminInitPassword) {
   `);
   insertNotif.run(newId('n'), 'u_lee', 'chase', '主管催繳提醒：年底資訊安全宣導測驗', '此項單次作業已超過截止時間，請盡速完成並於系統點選「回報已繳交」。', 't02', now);
   insertNotif.run(newId('n'), 'u_chang', 'rejected', '作業退回重交：年底資訊安全宣導測驗', '退回原因：截圖未包含個人工號，請重新確認並回報。', 't02', now);
-  insertNotif.run(newId('n'), 'u_admin', 'review', '待審核通知：2 筆同仁已回報繳交', '陳大華（每月工時表核對）、吳佩珊（每週工作週報）已回報完成，等待管理員核准。', 't01', now);
+  insertNotif.run(newId('n'), 'u_admin', 'review', '待審核通知：2 筆同仁已回報繳交', '陳大華（每月工時表核對、技術group 1 第1組每週工作週報）已回報完成，等待審核。', 't01', now);
 
   const insertNotice = db.prepare(`
     INSERT INTO announcements (id, title, content, category, pinned, author, date, created_at)
@@ -338,7 +337,7 @@ function seedInitialData(db, adminInitPassword) {
 
 export function getPortalSettings(db) {
   const rows = db.prepare('SELECT key, value FROM settings').all();
-  const obj = { ...DEFAULT_SITE_TEXT, version: '1.8.0' };
+  const obj = { ...DEFAULT_SITE_TEXT, version: '1.8.1' };
   for (const r of rows) obj[r.key] = r.value;
   return obj;
 }
