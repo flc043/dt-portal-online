@@ -105,6 +105,7 @@ export function initDatabase(dbPath, { adminInitPassword = process.env.ADMIN_INI
       target_group TEXT NOT NULL DEFAULT 'all',
       target_team TEXT NOT NULL DEFAULT 'all',
       due_date TEXT NOT NULL DEFAULT '',
+      link_url TEXT NOT NULL DEFAULT '',
       track_missing INTEGER NOT NULL DEFAULT 1,
       created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
       created_at TEXT NOT NULL,
@@ -189,6 +190,9 @@ function ensureSchemaColumns(db) {
   if (!taskCols.has('target_team')) {
     db.exec("ALTER TABLE tasks ADD COLUMN target_team TEXT NOT NULL DEFAULT 'all';");
   }
+  if (!taskCols.has('link_url')) {
+    db.exec("ALTER TABLE tasks ADD COLUMN link_url TEXT NOT NULL DEFAULT '';");
+  }
   for (const table of ['tasks', 'announcements', 'links']) {
     const cols = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
     if (!cols.has('updated_at')) {
@@ -214,7 +218,7 @@ function seedInitialData(db, adminInitPassword) {
     insertSetting.run('deptName', DEPT_NAME);
     insertSetting.run('subtitle', '技術部 6 Group・30 組｜個人化作業追蹤・自動提醒・公司內網入口');
     insertSetting.run('updatedBy', '技術部行政窗口');
-    insertSetting.run('version', '1.6.0');
+    insertSetting.run('version', '1.7.0');
 
     const insertUser = db.prepare(`
       INSERT INTO users (id, username, display_name, group_name, team_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
@@ -237,16 +241,16 @@ function seedInitialData(db, adminInitPassword) {
     }
 
     const insertTask = db.prepare(`
-      INSERT INTO tasks (id, title, description, task_type, cycle, tracker_level, target_group, target_team, due_date, track_missing, created_by, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO tasks (id, title, description, task_type, cycle, tracker_level, target_group, target_team, due_date, link_url, track_missing, created_by, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const seedTasks = [
-      ['t01', '每月工時表核對', '確認加班與請假紀錄無誤後送出', 'routine', '每月', 'dept', 'all', 'all', nowIsoMinute(16), 1, 'u_admin'],
-      ['t02', '年底資訊安全宣導測驗', '完成公司內網資安宣導測驗並保留完成編號', 'once', '單次', 'both', 'all', 'all', nowIsoMinute(-18), 1, 'u_admin'],
-      ['t03', '每週工作週報', '於內網週報區填寫本週進度與下週重點', 'routine', '每週', 'team', 'all', 'all', nowIsoMinute(42), 1, 'u_wang'],
-      ['t04', '技術group 2 第1組設備校驗紀錄', '確認技術group 2 第1組測試機台標籤與校驗日期', 'once', '單次', 'team', '技術group 2', '第1組', nowIsoMinute(96), 1, 'u_chang'],
-      ['t05', '部門設備盤點表', '核對配發筆電與資產編號', 'routine', '每季', 'dept', 'all', 'all', nowIsoMinute(168), 0, 'u_admin'],
+      ['t01', '每月工時表核對', '確認加班與請假紀錄無誤後送出', 'routine', '每月', 'dept', 'all', 'all', nowIsoMinute(16), 'https://intranet.example.local/timesheet', 1, 'u_admin'],
+      ['t02', '年底資訊安全宣導測驗', '完成公司內網資安宣導測驗並保留完成編號', 'once', '單次', 'both', 'all', 'all', nowIsoMinute(-18), 'https://intranet.example.local/security-quiz', 1, 'u_admin'],
+      ['t03', '技術group 1 第1組每週工作週報', '於內網週報區填寫本週進度與下週重點', 'routine', '每週', 'team', '技術group 1', '第1組', nowIsoMinute(42), '', 1, 'u_wang'],
+      ['t04', '技術group 2 第1組設備校驗紀錄', '確認技術group 2 第1組測試機台標籤與校驗日期', 'once', '單次', 'team', '技術group 2', '第1組', nowIsoMinute(96), '', 1, 'u_chang'],
+      ['t05', '部門設備盤點表', '核對配發筆電與資產編號', 'routine', '每季', 'dept', 'all', 'all', nowIsoMinute(168), '', 0, 'u_admin'],
     ];
     for (const t of seedTasks) {
       insertTask.run(...t, now);

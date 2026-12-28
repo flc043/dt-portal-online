@@ -27,11 +27,15 @@ const state = {
   expandedNoticeIds: new Set(),
   submittingTaskId: null,
   detailTaskId: null,
+  detailViewTimer: null,
+  taskViewSeconds: new Map(),
   auditContext: null,
   editingTarget: null,
   pollTimer: null,
   notifiedDesktopKeys: new Set(),
 };
+
+const MIN_VIEW_SECONDS = 10;
 
 const orgLabel = (u) => (u?.teamName ? `${u.groupName} / ${u.teamName}` : u?.groupName || '未分組');
 const scopeLabel = (t) =>
@@ -265,10 +269,51 @@ function openViewAuditModal(itemType, itemId) {
   viewAuditDialog.showModal();
 }
 
+function stopTaskDetailTimer() {
+  if (state.detailViewTimer) {
+    clearInterval(state.detailViewTimer);
+    state.detailViewTimer = null;
+  }
+}
+
+function getTaskViewKey(taskId) {
+  const uid = state.bootstrap?.user?.id || 'anon';
+  return `${uid}:${taskId}`;
+}
+
+function getTaskViewedSeconds(taskId) {
+  return state.taskViewSeconds.get(getTaskViewKey(taskId)) || 0;
+}
+
+function updateTaskDetailReadGate(taskId, myStatus) {
+  const submitBtn = document.getElementById('btnTaskDetailSubmit');
+  const gateEl = document.getElementById('taskDetailReadGate');
+  const sec = getTaskViewedSeconds(taskId);
+  const remain = Math.max(0, MIN_VIEW_SECONDS - sec);
+  const readyLabel = myStatus === 'pending' ? '更新備註' : myStatus === 'rejected' ? '重新回報繳交' : '回報我已繳交';
+
+  if (remain > 0) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = `請詳閱作業（${remain} 秒後可回報）`;
+    if (gateEl) {
+      gateEl.className = 'read-gate-note';
+      gateEl.textContent = `為確保已確實閱讀作業說明，請停留檢視滿 ${MIN_VIEW_SECONDS} 秒後即可回報繳交（剩餘 ${remain} 秒）。`;
+    }
+  } else {
+    submitBtn.disabled = false;
+    submitBtn.textContent = readyLabel;
+    if (gateEl) {
+      gateEl.className = 'read-gate-note ready';
+      gateEl.textContent = `✓ 已完成 ${MIN_VIEW_SECONDS} 秒詳閱，現在可以點下方按鈕回報繳交。`;
+    }
+  }
+}
+
 async function openTaskDetailModal(taskId) {
   if (!state.bootstrap) return;
   const task = state.bootstrap.tasks.find((t) => t.id === taskId);
   if (!task) return;
+  stopTaskDetailTimer();
   state.detailTaskId = taskId;
 
   await trackItemView('task', taskId, { silent: true });
@@ -279,24 +324,50 @@ async function openTaskDetailModal(taskId) {
   const appSet = new Set(task.applicableUserIds);
   const targetMembers = state.bootstrap.members.filter((m) => appSet.has(m.id));
   const viewSum = getItemViewSummary('task', taskId, targetMembers);
+  const safeTaskLink = task.linkUrl ? sanitizeUrl(task.linkUrl) : '';
+  const canSubmit = appSet.has(state.bootstrap.user.id) && myStatus !== 'confirmed';
 
   document.getElementById('taskDetailTitle').textContent = task.title;
   document.getElementById('taskDetailBody').innerHTML =
     `<div class="flex-row-sm mb-8">${typeBadge(task)}${levelBadge(task.trackerLevel)}<span class="tag tag-green">已記錄瀏覽（共 ${viewSum.myView?.viewCount || 1} 次）</span>${editedBadge(task)}</div>` +
     `<div class="text-sm mb-8"><strong>說明：</strong>${esc(task.desc || '無額外說明')}</div>` +
+    (safeTaskLink && safeTaskLink !== '#'
+      ? `<div class="task-link-callout">` +
+          `<div class="text-xs muted mono">作業連結：${esc(safeTaskLink)}</div>` +
+          `<a class="btn btn-sm btn-primary" href="${esc(safeTaskLink)}" target="_blank" rel="noopener noreferrer">前往作業連結 ↗</a>` +
+        `</div>`
+      : '') +
     `<div class="text-sm mb-8"><strong>適用對象：</strong>${esc(scopeLabel(task))}</div>` +
     `<div class="text-sm mb-8"><strong>截止時間：</strong><span class="mono">${esc(task.dueDate || '未定')}</span>（<span class="fw-bold ${urg.cls === 'red' ? 'text-red' : urg.cls === 'amber' ? 'text-amber' : ''}">${esc(urg.label)}</span>）</div>` +
     `<div class="text-sm muted">目前全組瀏覽進度：<strong class="mono">${viewSum.viewed.length}/${viewSum.total}</strong> 人已點閱。</div>` +
     (myStatus === 'rejected' && mySub?.rejectReason
       ? `<div class="reject-callout">退回原因：${esc(mySub.rejectReason)}</div>`
-      : '');
+      : '') +
+    (canSubmit ? '<div class="read-gate-note" id="taskDetailReadGate"></div>' : '');
 
-  const canSubmit = appSet.has(state.bootstrap.user.id) && myStatus !== 'confirmed';
   const submitBtn = document.getElementById('btnTaskDetailSubmit');
   submitBtn.classList.toggle('hidden', !canSubmit);
-  submitBtn.textContent = myStatus === 'pending' ? '更新備註' : myStatus === 'rejected' ? '重新回報繳交' : '回報我已繳交';
 
-  taskDetailDialog.showModal();
+  if (!taskDetailDialog.open) taskDetailDialog.showModal();
+
+  if (canSubmit) {
+    updateTaskDetailReadGate(taskId, myStatus);
+    if (getTaskViewedSeconds(taskId) < MIN_VIEW_SECONDS) {
+      const key = getTaskViewKey(taskId);
+      state.detailViewTimer = setInterval(() => {
+        if (!taskDetailDialog.open || state.detailTaskId !== taskId) {
+          stopTaskDetailTimer();
+          return;
+        }
+        const nextSec = (state.taskViewSeconds.get(key) || 0) + 1;
+        state.taskViewSeconds.set(key, nextSec);
+        updateTaskDetailReadGate(taskId, myStatus);
+        if (nextSec >= MIN_VIEW_SECONDS) {
+          stopTaskDetailTimer();
+        }
+      }, 1000);
+    }
+  }
 }
 
 function openEditContentModal(itemType, itemId) {
@@ -339,6 +410,7 @@ function openEditContentModal(itemType, itemId) {
     tSel.value = item.targetTeam || 'all';
     document.getElementById('eTaskDue').value = toDatetimeLocal(item.dueDate);
     document.getElementById('eTaskDesc').value = item.desc || '';
+    document.getElementById('eTaskLinkUrl').value = item.linkUrl || '';
     taskBox.classList.remove('hidden');
   } else if (itemType === 'announcement') {
     item = announcements.find((x) => x.id === itemId);
@@ -529,11 +601,11 @@ function openAutoReminderModal({ force = false } = {}) {
             `<div class="flex-row-sm">` +
               `${typeBadge(item.task)}` +
               (isRej ? '<span class="tag tag-red">退回重交</span>' : `<span class="tag ${isOver ? 'tag-red' : 'tag-amber'}">${esc(item.urg.label)}</span>`) +
-              `<strong>${esc(item.task.title)}</strong>` +
+              `<button class="task-title-btn" data-remind-detail="${esc(item.task.id)}" type="button">${esc(item.task.title)}</button>` +
             `</div>` +
             `<div class="text-xs muted mt-4">截止：${esc(item.task.dueDate || '未定')}${isRej && item.mySub?.rejectReason ? ` ｜ 原因：${esc(item.mySub.rejectReason)}` : ''}</div>` +
           `</div>` +
-          `<button class="btn btn-xs btn-primary" data-quick-submit="${esc(item.task.id)}" type="button">立即回報</button>` +
+          `<button class="btn btn-xs btn-primary" data-remind-detail="${esc(item.task.id)}" type="button">檢視作業說明</button>` +
         `</div>`
       );
     })
@@ -595,14 +667,22 @@ function renderApp() {
   tsgSel.value = teams.includes(prevTsg) ? prevTsg : 'all';
   state.teamSubGroup = tsgSel.value;
 
+  const mtlSel = document.getElementById('mTaskLevel');
   const mtgSel = document.getElementById('mTaskTargetGroup');
   const mttSel = document.getElementById('mTaskTargetTeam');
   if (user.role === 'leader') {
+    mtlSel.innerHTML = '<option value="team">團隊主管（僅限底下組員可見）</option>';
     mtgSel.innerHTML = `<option value="${esc(user.groupName)}">${esc(user.groupName)}（所屬 Group）</option>`;
     mttSel.innerHTML = user.teamName
       ? `<option value="${esc(user.teamName)}">${esc(user.teamName)}（所屬組別）</option>`
       : '<option value="all">全部組別</option>';
   } else {
+    const prevMtl = mtlSel.value || 'dept';
+    mtlSel.innerHTML =
+      '<option value="dept">部門主管</option>' +
+      '<option value="team">團隊主管</option>' +
+      '<option value="both">部門＋團隊雙層</option>';
+    if (['dept', 'team', 'both'].includes(prevMtl)) mtlSel.value = prevMtl;
     const prevMtg = mtgSel.value || 'all';
     mtgSel.innerHTML = '<option value="all">全體技術部</option>' + groups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('');
     if (groups.includes(prevMtg)) mtgSel.value = prevMtg;
@@ -691,13 +771,16 @@ function renderMyTab(unreadCount) {
               ? '<span class="tag tag-red">退回重交</span>'
               : '<span class="tag tag-red">尚未繳交</span>';
 
-      const actionBtn =
+      const detailBtnLabel =
         myStatus === 'confirmed'
-          ? '<span class="text-sm text-green fw-bold">✓ 已完成</span>'
+          ? '檢視詳情'
           : myStatus === 'pending'
-            ? `<button class="btn btn-sm" data-open-submit="${esc(t.id)}" type="button">更新備註</button>`
-            : `<button class="btn btn-sm btn-primary" data-open-submit="${esc(t.id)}" type="button">${myStatus === 'rejected' ? '重新回報繳交' : '回報我已繳交'}</button>`;
+            ? '檢視詳情／更新備註'
+            : myStatus === 'rejected'
+              ? '檢視詳情並重交'
+              : '檢視詳情並回報';
 
+      const safeLink = t.linkUrl ? sanitizeUrl(t.linkUrl) : '';
       const appSet = new Set(t.applicableUserIds);
       const targetMembers = state.bootstrap.members.filter((m) => appSet.has(m.id));
       const viewSum = getItemViewSummary('task', t.id, targetMembers);
@@ -725,8 +808,11 @@ function renderMyTab(unreadCount) {
               : '') +
           `</div>` +
           `<div class="my-task-actions">` +
-            `<button class="btn btn-sm" data-view-task="${esc(t.id)}" type="button">檢視詳情</button>` +
-            `${actionBtn}` +
+            (safeLink && safeLink !== '#'
+              ? `<a class="btn btn-sm" href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">開啟連結 ↗</a>`
+              : '') +
+            `<button class="btn btn-sm ${myStatus === 'confirmed' ? '' : 'btn-primary'}" data-view-task="${esc(t.id)}" type="button">${detailBtnLabel}</button>` +
+            (myStatus === 'confirmed' ? '<span class="text-sm text-green fw-bold">✓ 已完成</span>' : '') +
           `</div>` +
         `</div>`
       );
@@ -787,6 +873,9 @@ function renderTeamTab(isManager) {
     }
     if (isAdmin) {
       actionBtns.push(`<button class="btn btn-xs" data-edit-content="task" data-edit-id="${esc(t.id)}" type="button">編輯</button>`);
+    }
+    if (isAdmin || t.createdBy === user.id) {
+      actionBtns.push(`<button class="btn btn-xs btn-danger" data-delete-content="task" data-delete-id="${esc(t.id)}" type="button">刪除</button>`);
     }
 
     rows.push(
@@ -858,6 +947,7 @@ function renderNoticesTab(announcements) {
                   `<button class="view-stat-btn" data-open-audit="announcement" data-audit-id="${esc(n.id)}" type="button">已瀏覽 ${viewSum.viewed.length}/${viewSum.total}</button>` +
                   `<button class="btn btn-xs ${isReadByMe ? '' : 'btn-primary'}" data-read-announcement="${esc(n.id)}" type="button">${isExpanded ? '收合' : isReadByMe ? '展開全文' : '點擊閱讀並記錄'}</button>` +
                   (isAdmin ? `<button class="btn btn-xs" data-edit-content="announcement" data-edit-id="${esc(n.id)}" type="button">編輯</button>` : '') +
+                  (isAdmin ? `<button class="btn btn-xs btn-danger" data-delete-content="announcement" data-delete-id="${esc(n.id)}" type="button">刪除</button>` : '') +
                 `</div>` +
               `</div>` +
               `<div class="notice-title">${esc(n.title)}</div>` +
@@ -900,6 +990,7 @@ function renderLinksTab(links) {
                 `<div class="flex-row-sm">` +
                   `<button class="view-stat-btn" data-open-audit="link" data-audit-id="${esc(l.id)}" type="button">已瀏覽 ${viewSum.viewed.length}/${viewSum.total}</button>` +
                   (isAdmin ? `<button class="btn btn-xs" data-edit-content="link" data-edit-id="${esc(l.id)}" type="button">編輯</button>` : '') +
+                  (isAdmin ? `<button class="btn btn-xs btn-danger" data-delete-content="link" data-delete-id="${esc(l.id)}" type="button">刪除</button>` : '') +
                 `</div>` +
               `</div>` +
             `</div>`
@@ -958,6 +1049,7 @@ function renderManageTab() {
         : type === 'announcement'
           ? '<span class="tag tag-amber">公告</span>'
           : '<span class="tag tag-slate">連結</span>';
+    const canDelete = isAdmin || (type === 'task' && item.createdBy === user.id);
     coverageRows.push(
       `<tr>` +
         `<td data-label="類型"><div class="td-content">${typeTag}</div></td>` +
@@ -967,6 +1059,7 @@ function renderManageTab() {
         `<td data-label="操作" class="nowrap"><div class="td-content"><div class="flex-row-sm">` +
           `<button class="btn btn-xs" data-open-audit="${type}" data-audit-id="${esc(item.id)}" type="button">查看誰看過</button>` +
           (isAdmin ? `<button class="btn btn-xs btn-ink" data-edit-content="${type}" data-edit-id="${esc(item.id)}" type="button">編輯</button>` : '') +
+          (canDelete ? `<button class="btn btn-xs btn-danger" data-delete-content="${type}" data-delete-id="${esc(item.id)}" type="button">刪除</button>` : '') +
         `</div></div></td>` +
       `</tr>`
     );
@@ -1246,9 +1339,12 @@ document.getElementById('myTaskList').addEventListener('click', (e) => {
   if (btn) openSubmitDialog(btn.dataset.openSubmit);
 });
 
-document.getElementById('autoReminderList').addEventListener('click', (e) => {
-  const btn = e.target.closest('[data-quick-submit]');
-  if (btn) openSubmitDialog(btn.dataset.quickSubmit);
+document.getElementById('autoReminderList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-remind-detail]');
+  if (!btn) return;
+  const tid = btn.dataset.remindDetail;
+  autoReminderDialog.close();
+  await openTaskDetailModal(tid);
 });
 
 document.getElementById('btnCloseSubmitDialog').addEventListener('click', () => submitTaskDialog.close());
@@ -1442,6 +1538,7 @@ document.getElementById('btnResetManageTask').addEventListener('click', () => {
   document.getElementById('mTaskTitle').value = '';
   document.getElementById('mTaskDesc').value = '';
   document.getElementById('mTaskDue').value = '';
+  document.getElementById('mTaskLinkUrl').value = '';
 });
 
 document.getElementById('btnSaveManageTask').addEventListener('click', async (e) => {
@@ -1458,6 +1555,7 @@ document.getElementById('btnSaveManageTask').addEventListener('click', async (e)
         targetGroup: document.getElementById('mTaskTargetGroup').value,
         targetTeam: document.getElementById('mTaskTargetTeam').value,
         dueDate: fromDatetimeLocal(document.getElementById('mTaskDue').value),
+        linkUrl: document.getElementById('mTaskLinkUrl').value.trim(),
       });
       document.getElementById('btnResetManageTask').click();
       renderApp();
@@ -1589,6 +1687,26 @@ document.getElementById('adminUserTbody').addEventListener('click', async (e) =>
 
 /* ===== VIEW TRACKING & AUDIT MODALS ===== */
 document.getElementById('appShell').addEventListener('click', async (e) => {
+  const deleteBtn = e.target.closest('[data-delete-content]');
+  if (deleteBtn) {
+    const type = deleteBtn.dataset.deleteContent;
+    const id = deleteBtn.dataset.deleteId;
+    const label = itemTypeLabel(type);
+    if (!confirm(`確定要刪除這筆「${label}」嗎？刪除後將無法復原，對應的瀏覽紀錄也會一併清除。`)) return;
+    await withBusyButton(deleteBtn, '刪除中…', async () => {
+      try {
+        if (type === 'task') state.bootstrap = await api.deleteTask(id);
+        else if (type === 'announcement') state.bootstrap = await api.deleteAnnouncement(id);
+        else if (type === 'link') state.bootstrap = await api.deleteLink(id);
+        renderApp();
+        showToast(`已刪除該筆${label}`);
+      } catch (err) {
+        showToast(err.message);
+      }
+    });
+    return;
+  }
+
   const editBtn = e.target.closest('[data-edit-content]');
   if (editBtn) {
     openEditContentModal(editBtn.dataset.editContent, editBtn.dataset.editId);
@@ -1643,6 +1761,7 @@ document.querySelectorAll('[data-view-filter]').forEach((b) => {
   });
 });
 
+taskDetailDialog.addEventListener('close', () => stopTaskDetailTimer());
 document.getElementById('btnCloseTaskDetail').addEventListener('click', () => taskDetailDialog.close());
 document.getElementById('btnTaskDetailOk').addEventListener('click', () => taskDetailDialog.close());
 document.getElementById('btnTaskDetailViews').addEventListener('click', () => {
@@ -1652,8 +1771,13 @@ document.getElementById('btnTaskDetailViews').addEventListener('click', () => {
 });
 document.getElementById('btnTaskDetailSubmit').addEventListener('click', () => {
   const tid = state.detailTaskId;
+  if (!tid) return;
+  if (getTaskViewedSeconds(tid) < MIN_VIEW_SECONDS) {
+    showToast(`請先詳閱作業說明滿 ${MIN_VIEW_SECONDS} 秒後再回報繳交`);
+    return;
+  }
   taskDetailDialog.close();
-  if (tid) openSubmitDialog(tid);
+  openSubmitDialog(tid);
 });
 
 document.getElementById('btnCloseViewAudit').addEventListener('click', () => viewAuditDialog.close());
@@ -1694,6 +1818,7 @@ document.getElementById('editContentForm').addEventListener('submit', async (e) 
           targetTeam: document.getElementById('eTaskTeam').value,
           dueDate: fromDatetimeLocal(document.getElementById('eTaskDue').value),
           desc: document.getElementById('eTaskDesc').value.trim(),
+          linkUrl: document.getElementById('eTaskLinkUrl').value.trim(),
         });
       } else if (target.itemType === 'announcement') {
         const title = document.getElementById('eNoticeTitle').value.trim();

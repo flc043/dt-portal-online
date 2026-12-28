@@ -327,6 +327,10 @@
                 <label for="mTaskDesc">作業說明</label>
                 <input id="mTaskDesc" type="text" placeholder="填寫上傳路徑或注意事項">
               </div>
+              <div class="field span-3">
+                <label for="mTaskLinkUrl">作業直接連結（選填，可直接點過去填寫或上傳）</label>
+                <input id="mTaskLinkUrl" type="url" placeholder="例如：https://intranet.company.local/forms/timesheet">
+              </div>
             </div>
             <div class="flex-end mt-10">
               <button class="btn btn-sm btn-primary" id="btnSaveManageTask" type="button">儲存並發布作業</button>
@@ -628,6 +632,10 @@
           <div class="field">
             <label for="eTaskDesc">作業說明</label>
             <textarea id="eTaskDesc" maxlength="500"></textarea>
+          </div>
+          <div class="field">
+            <label for="eTaskLinkUrl">作業直接連結（選填）</label>
+            <input id="eTaskLinkUrl" type="url" placeholder="https://...（留空代表不附連結）">
           </div>
         </div>
 
