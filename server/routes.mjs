@@ -45,17 +45,20 @@ export function sendJson(res, status, payload, extraHeaders = {}) {
 export async function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
+    let rejected = false;
     const chunks = [];
     req.on('data', (chunk) => {
+      if (rejected) return;
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
+        rejected = true;
         reject(new HttpError(413, '請求內容過大'));
-        req.destroy();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (rejected) return;
       if (!chunks.length) return resolve({});
       try {
         const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -67,8 +70,18 @@ export async function readJsonBody(req) {
         reject(new HttpError(400, '無法解析 JSON 請求內容'));
       }
     });
-    req.on('error', () => reject(new HttpError(400, '讀取請求失敗')));
+    req.on('error', () => {
+      if (!rejected) reject(new HttpError(400, '讀取請求失敗'));
+    });
   });
+}
+
+function decodeParam(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new HttpError(400, '無效的 URL 路徑參數');
+  }
 }
 
 function getClientIp(req) {
@@ -139,6 +152,15 @@ function isUserInTaskScope(user, taskRow) {
   return groupOk && teamOk;
 }
 
+function isUserManagedBy(manager, targetUser) {
+  if (!manager || !targetUser) return false;
+  if (manager.role === 'admin') return true;
+  if (manager.role !== 'leader') return false;
+  if (targetUser.groupName !== manager.groupName) return false;
+  if (manager.teamName && targetUser.teamName !== manager.teamName) return false;
+  return true;
+}
+
 function canUserViewTask(user, taskRow) {
   if (!user || !taskRow) return false;
   if (user.role === 'admin') return true;
@@ -161,10 +183,12 @@ function buildBootstrapPayload(db, ctx) {
     .prepare('SELECT * FROM tasks ORDER BY created_at DESC')
     .all()
     .filter((t) => canUserViewTask(ctx.user, t));
+  const visibleTaskIds = new Set(taskRows.map((t) => t.id));
   const subRows = db.prepare('SELECT * FROM submissions').all();
 
   const subsByTask = new Map();
   for (const s of subRows) {
+    if (!visibleTaskIds.has(s.task_id)) continue;
     if (!subsByTask.has(s.task_id)) subsByTask.set(s.task_id, []);
     subsByTask.get(s.task_id).push({
       userId: s.user_id,
@@ -252,6 +276,7 @@ function buildBootstrapPayload(db, ctx) {
        ORDER BY v.last_viewed_at DESC`
     )
     .all()
+    .filter((v) => v.item_type !== 'task' || visibleTaskIds.has(v.item_id))
     .map((v) => ({
       itemType: v.item_type,
       itemId: v.item_id,
@@ -289,7 +314,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const method = req.method.toUpperCase();
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.8.0' });
+    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.8.1' });
   }
 
   // Login (no prior session required)
@@ -454,7 +479,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   // Task submission by logged-in user (own record only)
   const submitMatch = /^\/api\/tasks\/([^/]+)\/submit$/.exec(pathname);
   if (method === 'POST' && submitMatch) {
-    const taskId = decodeURIComponent(submitMatch[1]);
+    const taskId = decodeParam(submitMatch[1]);
     const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
     if (!task) throw new HttpError(404, '找不到該作業項目');
     if (!isUserInTaskScope(ctx.user, task)) {
@@ -484,10 +509,18 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
          last_viewed_at = excluded.last_viewed_at`
     ).run(taskId, ctx.user.id, now, now);
 
-    // Notify admins & relevant group leaders
+    // Notify admins & only the submitter's own team leader
     const reviewers = db
-      .prepare("SELECT id FROM users WHERE active = 1 AND id != ? AND (role = 'admin' OR (role = 'leader' AND group_name = ?))")
-      .all(ctx.user.id, ctx.user.groupName);
+      .prepare(
+        `SELECT id FROM users
+         WHERE active = 1
+           AND id != ?
+           AND (
+             role = 'admin'
+             OR (role = 'leader' AND group_name = ? AND (team_name = '' OR team_name = ?))
+           )`
+      )
+      .all(ctx.user.id, ctx.user.groupName, ctx.user.teamName || '');
     const insNotif = db.prepare(
       'INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)'
     );
@@ -497,7 +530,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
         r.id,
         'review',
         `待審核回報：${task.title}`,
-        `${ctx.user.displayName}（${ctx.user.groupName}）已回報完成${note ? `，備註：${note}` : ''}。`,
+        `${ctx.user.displayName}（${ctx.user.groupName}${ctx.user.teamName ? ` / ${ctx.user.teamName}` : ''}）已回報完成${note ? `，備註：${note}` : ''}。`,
         taskId,
         now
       );
@@ -510,9 +543,12 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const reviewMatch = /^\/api\/tasks\/([^/]+)\/review$/.exec(pathname);
   if (method === 'POST' && reviewMatch) {
     assertManager(ctx);
-    const taskId = decodeURIComponent(reviewMatch[1]);
+    const taskId = decodeParam(reviewMatch[1]);
     const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
     if (!task) throw new HttpError(404, '找不到該作業項目');
+    if (!canUserViewTask(ctx.user, task)) {
+      throw new HttpError(403, '權限不足：無法審核非所屬層級或組別的作業');
+    }
 
     const body = await readJsonBody(req);
     const targetUserId = strField(body.userId, { label: '成員 ID', required: true, max: 64 });
@@ -520,10 +556,14 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const rejectReason = strField(body.rejectReason, { label: '退回原因', required: false, max: 300 });
     const targetUser = db.prepare('SELECT * FROM users WHERE id = ?').get(targetUserId);
     if (!targetUser) throw new HttpError(404, '找不到該成員');
+    const pubTarget = sanitizeUserPublic(targetUser);
 
-    // Leaders can only review their own group unless admin
-    if (ctx.user.role === 'leader' && targetUser.group_name !== ctx.user.groupName) {
+    // Leaders can only review their own group & team unless admin
+    if (!isUserManagedBy(ctx.user, pubTarget)) {
       throw new HttpError(403, '團隊主管僅可審核所屬組別成員');
+    }
+    if (!isUserInTaskScope(pubTarget, task)) {
+      throw new HttpError(400, '該成員不在此作業的適用範圍內');
     }
 
     const now = nowIsoMinute();
@@ -576,25 +616,32 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const chaseMatch = /^\/api\/tasks\/([^/]+)\/chase$/.exec(pathname);
   if (method === 'POST' && chaseMatch) {
     assertManager(ctx);
-    const taskId = decodeURIComponent(chaseMatch[1]);
+    const taskId = decodeParam(chaseMatch[1]);
     const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
     if (!task) throw new HttpError(404, '找不到該作業項目');
+    if (!canUserViewTask(ctx.user, task)) {
+      throw new HttpError(403, '權限不足：無法催繳非所屬層級或組別的作業');
+    }
 
     const body = await readJsonBody(req);
     const customNote = strField(body.message, { label: '催繳說明', required: false, max: 300 });
+    const targetGroup = task.target_group || 'all';
+    const targetTeam = task.target_team || 'all';
+    const mgrTeam = ctx.user.teamName || '';
 
     const candidates = db
       .prepare(
         `SELECT u.id FROM users u
          WHERE u.active = 1
            AND (? = 'all' OR u.group_name = ?)
-           AND (? = 'admin' OR u.group_name = ?)
+           AND (? = 'all' OR u.team_name = ?)
+           AND (? = 'admin' OR (u.group_name = ? AND (? = '' OR u.team_name = ?)))
            AND NOT EXISTS (
              SELECT 1 FROM submissions s
              WHERE s.task_id = ? AND s.user_id = u.id AND s.status = 'confirmed'
            )`
       )
-      .all(task.target_group, task.target_group, ctx.user.role, ctx.user.groupName, taskId);
+      .all(targetGroup, targetGroup, targetTeam, targetTeam, ctx.user.role, ctx.user.groupName, mgrTeam, mgrTeam, taskId);
 
     const now = nowIsoMinute();
     const insNotif = db.prepare(
@@ -684,7 +731,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const taskIdMatch = /^\/api\/tasks\/([^/]+)$/.exec(pathname);
   if (method === 'PATCH' && taskIdMatch) {
     assertAdmin(ctx);
-    const taskId = decodeURIComponent(taskIdMatch[1]);
+    const taskId = decodeParam(taskIdMatch[1]);
     const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
     if (!existing) throw new HttpError(404, '找不到該作業項目');
 
@@ -727,7 +774,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
 
   if (method === 'DELETE' && taskIdMatch) {
     assertManager(ctx);
-    const taskId = decodeURIComponent(taskIdMatch[1]);
+    const taskId = decodeParam(taskIdMatch[1]);
     const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
     if (!existing) throw new HttpError(404, '找不到該作業項目');
     if (ctx.user.role !== 'admin' && existing.created_by !== ctx.user.id) {
@@ -758,7 +805,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const noticeIdMatch = /^\/api\/announcements\/([^/]+)$/.exec(pathname);
   if (method === 'PATCH' && noticeIdMatch) {
     assertAdmin(ctx);
-    const nid = decodeURIComponent(noticeIdMatch[1]);
+    const nid = decodeParam(noticeIdMatch[1]);
     const existing = db.prepare('SELECT * FROM announcements WHERE id = ?').get(nid);
     if (!existing) throw new HttpError(404, '找不到該公告項目');
 
@@ -779,8 +826,10 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   }
 
   if (method === 'DELETE' && noticeIdMatch) {
-    assertManager(ctx);
-    const nid = decodeURIComponent(noticeIdMatch[1]);
+    assertAdmin(ctx);
+    const nid = decodeParam(noticeIdMatch[1]);
+    const existing = db.prepare('SELECT id FROM announcements WHERE id = ?').get(nid);
+    if (!existing) throw new HttpError(404, '找不到該公告項目');
     db.prepare('DELETE FROM announcements WHERE id = ?').run(nid);
     db.prepare("DELETE FROM item_views WHERE item_type = 'announcement' AND item_id = ?").run(nid);
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
@@ -812,7 +861,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const linkIdMatch = /^\/api\/links\/([^/]+)$/.exec(pathname);
   if (method === 'PATCH' && linkIdMatch) {
     assertAdmin(ctx);
-    const lid = decodeURIComponent(linkIdMatch[1]);
+    const lid = decodeParam(linkIdMatch[1]);
     const existing = db.prepare('SELECT * FROM links WHERE id = ?').get(lid);
     if (!existing) throw new HttpError(404, '找不到該連結項目');
 
@@ -837,8 +886,10 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   }
 
   if (method === 'DELETE' && linkIdMatch) {
-    assertManager(ctx);
-    const lid = decodeURIComponent(linkIdMatch[1]);
+    assertAdmin(ctx);
+    const lid = decodeParam(linkIdMatch[1]);
+    const existing = db.prepare('SELECT id FROM links WHERE id = ?').get(lid);
+    if (!existing) throw new HttpError(404, '找不到該連結項目');
     db.prepare('DELETE FROM links WHERE id = ?').run(lid);
     db.prepare("DELETE FROM item_views WHERE item_type = 'link' AND item_id = ?").run(lid);
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
@@ -875,7 +926,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const userPatchMatch = /^\/api\/users\/([^/]+)$/.exec(pathname);
   if (method === 'PATCH' && userPatchMatch) {
     assertAdmin(ctx);
-    const uid = decodeURIComponent(userPatchMatch[1]);
+    const uid = decodeParam(userPatchMatch[1]);
     const target = db.prepare('SELECT * FROM users WHERE id = ?').get(uid);
     if (!target) throw new HttpError(404, '找不到該帳號');
 
@@ -897,6 +948,11 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const groupName = strField(body.groupName ?? target.group_name, { label: 'Group', required: false, max: 40 }) || '未分組';
     const teamName = strField(body.teamName ?? target.team_name ?? '', { label: '組別', required: false, max: 40 });
 
+    if (body.resetPassword) {
+      const pwdErr = validatePasswordStrength(body.resetPassword);
+      if (pwdErr) throw new HttpError(400, pwdErr);
+    }
+
     db.prepare('UPDATE users SET display_name = ?, group_name = ?, team_name = ?, role = ?, active = ? WHERE id = ?').run(
       displayName,
       groupName,
@@ -907,8 +963,6 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     );
 
     if (body.resetPassword) {
-      const pwdErr = validatePasswordStrength(body.resetPassword);
-      if (pwdErr) throw new HttpError(400, pwdErr);
       db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(body.resetPassword), uid);
       db.prepare('DELETE FROM sessions WHERE user_id = ?').run(uid);
     }
@@ -917,7 +971,11 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
       db.prepare('DELETE FROM sessions WHERE user_id = ?').run(uid);
     }
 
-    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+    const effectiveCtx =
+      uid === ctx.user.id
+        ? { ...ctx, user: sanitizeUserPublic(db.prepare('SELECT * FROM users WHERE id = ?').get(uid)) }
+        : ctx;
+    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, effectiveCtx) });
   }
 
   // Admin: Portal settings & customizable site display text
@@ -926,11 +984,20 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const body = await readJsonBody(req);
     const upsert = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
     if (body.reset === true) {
-      for (const field of SITE_TEXT_SCHEMA) {
-        upsert.run(field.key, DEFAULT_SITE_TEXT[field.key]);
+      db.exec('BEGIN;');
+      try {
+        for (const field of SITE_TEXT_SCHEMA) {
+          upsert.run(field.key, DEFAULT_SITE_TEXT[field.key]);
+        }
+        db.exec('COMMIT;');
+      } catch (err) {
+        db.exec('ROLLBACK;');
+        throw err;
       }
       return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
     }
+    // Validate ALL fields before writing anything (prevent partial updates)
+    const pendingUpdates = [];
     for (const field of SITE_TEXT_SCHEMA) {
       if (body[field.key] !== undefined) {
         const val = strField(body[field.key], {
@@ -938,8 +1005,18 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
           required: Boolean(field.required),
           max: field.max,
         });
-        upsert.run(field.key, val);
+        pendingUpdates.push([field.key, val]);
       }
+    }
+    db.exec('BEGIN;');
+    try {
+      for (const [k, v] of pendingUpdates) {
+        upsert.run(k, v);
+      }
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      throw err;
     }
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }

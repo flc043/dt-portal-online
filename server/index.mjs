@@ -38,7 +38,14 @@ function setSecurityHeaders(res) {
 
 function serveStaticFile(req, res) {
   const urlObj = new URL(req.url, 'http://localhost');
-  let relPath = decodeURIComponent(urlObj.pathname);
+  let relPath;
+  try {
+    relPath = decodeURIComponent(urlObj.pathname);
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Request');
+    return;
+  }
   if (relPath === '/') relPath = '/index.html';
 
   const resolved = path.resolve(PUBLIC_DIR, `.${relPath}`);
@@ -67,9 +74,41 @@ function serveStaticFile(req, res) {
   const contentType = MIME_TYPES[ext] || 'application/octet-stream';
   res.writeHead(200, {
     'Content-Type': contentType,
+    'Content-Length': stat.size,
     'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300',
   });
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
   fs.createReadStream(resolved).pipe(res);
+}
+
+/**
+ * 輕量零依賴 .env 載入器（僅補齊尚未設定的 process.env 變數，不覆寫外部傳入環境變數）
+ */
+export function loadDotEnvFile(envPath = path.resolve(__dirname, '../.env')) {
+  let content;
+  try {
+    content = fs.readFileSync(envPath, 'utf8');
+  } catch {
+    return false;
+  }
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIdx = line.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = line.slice(0, eqIdx).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+    if (process.env[key] !== undefined && process.env[key] !== '') continue;
+    let val = line.slice(eqIdx + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    process.env[key] = val;
+  }
+  return true;
 }
 
 export function createAppServer({
@@ -119,6 +158,7 @@ export function createAppServer({
 // Direct CLI entrypoint
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
 if (isMain) {
+  loadDotEnvFile();
   const host = process.env.HOST || '127.0.0.1';
   const port = Number.parseInt(process.env.PORT || '3000', 10) || 3000;
   const { server } = createAppServer();
