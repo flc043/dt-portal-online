@@ -1,8 +1,10 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { createAppServer } from '../server/index.mjs';
+import vm from 'node:vm';
+import { createAppServer, loadDotEnvFile } from '../server/index.mjs';
 
 let server;
 let baseUrl;
@@ -545,6 +547,230 @@ describe('dt-portal-online server & security suite', () => {
     assert.equal(resetRes.res.status, 200);
     assert.equal(resetRes.json.bootstrap.settings.deptName, '技術部');
     assert.equal(resetRes.json.bootstrap.settings.loginTitle, '技術部 線上作業追蹤');
+  });
+
+  it('enforces team-level isolation across chase, review, submit notifications, and hidden task views', async () => {
+    const admin = await loginAs('makoto', 'Admin@2026');
+    const wang = await loginAs('wang', 'Member@2026'); // 技術group 1 / 第1組 leader
+    const g1t2Leader = await loginAs('g1t2_01', 'Member@2026'); // 技術group 1 / 第2組 leader
+    const chen = await loginAs('chen', 'Member@2026'); // 技術group 1 / 第1組 member
+    const lee = await loginAs('lee', 'Member@2026'); // 技術group 2 / 第1組 member
+
+    // Seeded t03 submissions must only contain applicable 技術group 1 / 第1組 members
+    const t03 = admin.data.tasks.find((t) => t.id === 't03');
+    for (const s of t03.submissions) {
+      assert(t03.applicableUserIds.includes(s.userId), `Seeded submission user ${s.userId} is outside t03 scope`);
+    }
+
+    // Cross-team leader (第2組) cannot chase or review 第1組's task t03
+    const crossChase = await req('/api/tasks/t03/chase', {
+      method: 'POST',
+      cookie: g1t2Leader.cookie,
+      csrf: g1t2Leader.csrf,
+      body: {},
+    });
+    assert.equal(crossChase.res.status, 403);
+
+    const crossReview = await req('/api/tasks/t03/review', {
+      method: 'POST',
+      cookie: g1t2Leader.cookie,
+      csrf: g1t2Leader.csrf,
+      body: { userId: 'u_chen', action: 'confirm' },
+    });
+    assert.equal(crossReview.res.status, 403);
+
+    // Cross-team leader also cannot review 第1組 member on a department-wide task (t01)
+    const crossDeptReview = await req('/api/tasks/t01/review', {
+      method: 'POST',
+      cookie: g1t2Leader.cookie,
+      csrf: g1t2Leader.csrf,
+      body: { userId: 'u_chen', action: 'confirm' },
+    });
+    assert.equal(crossDeptReview.res.status, 403);
+
+    // Admin cannot review a member outside the task's applicable scope
+    const outOfScopeReview = await req('/api/tasks/t03/review', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { userId: 'u_wu', action: 'confirm' },
+    });
+    assert.equal(outOfScopeReview.res.status, 400);
+
+    // Leader wang chasing t03 only notifies unconfirmed 第1組 members (4 out of 5, since wang is confirmed)
+    const validChase = await req('/api/tasks/t03/chase', {
+      method: 'POST',
+      cookie: wang.cookie,
+      csrf: wang.csrf,
+      body: {},
+    });
+    assert.equal(validChase.res.status, 200);
+    assert.equal(validChase.json.notifiedCount, 4, 'Chase on t03 must only notify unconfirmed 第1組 members');
+
+    // Chen (第1組) submits t03 -> 第1組 leader wang gets notified, 第2組 leader g1t2_01 does NOT
+    const chenSub = await req('/api/tasks/t03/submit', {
+      method: 'POST',
+      cookie: chen.cookie,
+      csrf: chen.csrf,
+      body: { note: '週報已上傳' },
+    });
+    assert.equal(chenSub.res.status, 200);
+    const wangBoot = await req('/api/bootstrap', { cookie: wang.cookie });
+    const g1t2Boot = await req('/api/bootstrap', { cookie: g1t2Leader.cookie });
+    assert(wangBoot.json.notifications.some((n) => n.taskId === 't03' && n.type === 'review'));
+    assert(!g1t2Boot.json.notifications.some((n) => n.taskId === 't03' && n.type === 'review'));
+
+    // Hidden task item_views must NOT leak in /api/bootstrap to users who cannot view that task
+    await req('/api/views', {
+      method: 'POST',
+      cookie: wang.cookie,
+      csrf: wang.csrf,
+      body: { itemType: 'task', itemId: 't03' },
+    });
+    const leeBoot = await req('/api/bootstrap', { cookie: lee.cookie });
+    assert(!leeBoot.json.tasks.some((t) => t.id === 't03'));
+    assert(!leeBoot.json.views.some((v) => v.itemType === 'task' && v.itemId === 't03'), 'Hidden task views leaked to out-of-scope user');
+  });
+
+  it('restricts announcement/link deletion to admins, enforces atomic settings updates, and refreshes admin self-update', async () => {
+    const admin = await loginAs('makoto', 'Admin@2026');
+    const wang = await loginAs('wang', 'Member@2026');
+
+    // Leader must NOT be able to delete announcements or links
+    const leaderDelNotice = await req('/api/announcements/a01', {
+      method: 'DELETE',
+      cookie: wang.cookie,
+      csrf: wang.csrf,
+    });
+    assert.equal(leaderDelNotice.res.status, 403);
+
+    const leaderDelLink = await req('/api/links/l01', {
+      method: 'DELETE',
+      cookie: wang.cookie,
+      csrf: wang.csrf,
+    });
+    assert.equal(leaderDelLink.res.status, 403);
+
+    // Deleting nonexistent announcement/link returns 404
+    const missingDel = await req('/api/announcements/nonexistent_id', {
+      method: 'DELETE',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+    });
+    assert.equal(missingDel.res.status, 404);
+
+    // Atomic PATCH /api/settings: invalid field rejects without partial writes
+    const beforeBoot = await req('/api/bootstrap', { cookie: admin.cookie });
+    const origDept = beforeBoot.json.settings.deptName;
+    const partialAttempt = await req('/api/settings', {
+      method: 'PATCH',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { deptName: '不該被部分寫入的名稱', tabMy: '   ' },
+    });
+    assert.equal(partialAttempt.res.status, 400);
+    const afterBoot = await req('/api/bootstrap', { cookie: admin.cookie });
+    assert.equal(afterBoot.json.settings.deptName, origDept, 'Failed PATCH /api/settings caused partial write');
+
+    // Admin updating own displayName receives refreshed user in bootstrap response
+    const selfPatch = await req('/api/users/u_admin', {
+      method: 'PATCH',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { displayName: 'Makoto（系統管理員）' },
+    });
+    assert.equal(selfPatch.res.status, 200);
+    assert.equal(selfPatch.json.bootstrap.user.displayName, 'Makoto（系統管理員）');
+    // Restore original displayName
+    await req('/api/users/u_admin', {
+      method: 'PATCH',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { displayName: 'Makoto（管理員）' },
+    });
+  });
+
+  it('handles malformed URIs with 400, serves HEAD without body, and loads .env without overriding existing env', async () => {
+    const admin = await loginAs('makoto', 'Admin@2026');
+
+    const badStatic = await req('/%E0%A4%A');
+    assert.equal(badStatic.res.status, 400);
+
+    const badApi = await req('/api/tasks/%E0%A4%A/submit', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: {},
+    });
+    assert.equal(badApi.res.status, 400);
+
+    const headRes = await fetch(`${baseUrl}/`, { method: 'HEAD' });
+    assert.equal(headRes.status, 200);
+    assert(Number(headRes.headers.get('content-length')) > 0);
+    assert.equal(await headRes.text(), '');
+
+    // Verify loadDotEnvFile parses .env and preserves pre-existing process.env vars
+    const tmpEnv = path.join(os.tmpdir(), `dt-portal-test-${Date.now()}.env`);
+    fs.writeFileSync(tmpEnv, '# comment\nDT_TEST_LOADED="hello_world"\nDT_TEST_KEEP=from_file\n', 'utf8');
+    process.env.DT_TEST_KEEP = 'from_cli';
+    delete process.env.DT_TEST_LOADED;
+    try {
+      assert.equal(loadDotEnvFile(tmpEnv), true);
+      assert.equal(process.env.DT_TEST_LOADED, 'hello_world');
+      assert.equal(process.env.DT_TEST_KEEP, 'from_cli');
+    } finally {
+      fs.unlinkSync(tmpEnv);
+      delete process.env.DT_TEST_LOADED;
+      delete process.env.DT_TEST_KEEP;
+    }
+  });
+
+  it('enforces offline demo mode parity in public/api.js (team isolation, note preservation, atomic settings)', async () => {
+    const root = path.resolve(import.meta.dirname, '..');
+    const storage = new Map();
+    const sess = new Map();
+    const sandbox = {
+      location: { protocol: 'file:' },
+      localStorage: {
+        getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+        setItem: (k, v) => storage.set(k, String(v)),
+        removeItem: (k) => storage.delete(k),
+      },
+      sessionStorage: {
+        getItem: (k) => (sess.has(k) ? sess.get(k) : null),
+        setItem: (k, v) => sess.set(k, String(v)),
+        removeItem: (k) => sess.delete(k),
+      },
+      crypto: globalThis.crypto,
+    };
+    sandbox.globalThis = sandbox;
+    for (const rel of ['public/roster.js', 'public/site-text.js', 'public/api.js']) {
+      vm.runInNewContext(fs.readFileSync(path.join(root, rel), 'utf8'), sandbox, { filename: rel });
+    }
+
+    const client = new sandbox.DTPortalApi.PortalApiClient();
+    assert.equal(await client.detectMode(), 'demo');
+
+    // g1t2_01 (第2組 leader) cannot chase or review t03 (第1組)
+    await client.login('g1t2_01', 'Member@2026');
+    await assert.rejects(() => client.sendChase('t03'));
+    await assert.rejects(() => client.reviewSubmission('t03', 'u_chen', 'confirm'));
+    await assert.rejects(() => client.deleteAnnouncement('a01'));
+    await assert.rejects(() => client.deleteLink('l01'));
+
+    // wang (第1組 leader) chasing t03 only notifies 4 unconfirmed 第1組 members & preserves chen's note on confirm
+    await client.login('wang', 'Member@2026');
+    const chaseRes = await client.sendChase('t03');
+    assert.equal(chaseRes.notifiedCount, 4);
+    const revBoot = await client.reviewSubmission('t03', 'u_chen', 'confirm');
+    const chenSub = revBoot.tasks.find((t) => t.id === 't03').submissions.find((s) => s.userId === 'u_chen');
+    assert.equal(chenSub.status, 'confirmed');
+    assert.equal(chenSub.note, '已上傳至週報夾', 'Demo reviewSubmission must preserve existing note');
+
+    // Admin atomic settings update in demo mode
+    await client.login('makoto', 'Admin@2026');
+    await assert.rejects(() => client.updateSettings({ deptName: '不該寫入', tabMy: '' }));
+    assert.equal(client.getPublicSettings().deptName, '技術部');
   });
 
   it('has clean JS syntax across all public modules', () => {

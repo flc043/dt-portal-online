@@ -51,7 +51,7 @@ dt-portal-online/
 │   ├── app.js                  # 前端狀態管理、畫面渲染、10 秒詳閱門檻、通知提醒與文字編輯器
 │   └── favicon.svg             # 網站圖示
 └── tests/
-    └── server.test.mjs         # node:test 自動化整合測試與資安檢查（目前 14 項測試）
+    └── server.test.mjs         # node:test 自動化整合測試與資安檢查（目前 18 項測試）
 ```
 
 > **關鍵共用架構**：`public/roster.js` 與 `public/site-text.js` 寫成經典 IIFE 掛載於 `globalThis`，前端瀏覽器以 `<script defer>` 直接載入（相容 `file://`），後端 [`server/db.mjs`](server/db.mjs) 則透過 `node:vm` 沙盒直接讀取同一份檔案，確保前後端資料結構永不漂移。
