@@ -105,7 +105,8 @@ export function initDatabase(dbPath, { adminInitPassword = process.env.ADMIN_INI
       group_name TEXT NOT NULL DEFAULT '未分組',
       team_name TEXT NOT NULL DEFAULT '',
       email TEXT NOT NULL DEFAULT '',
-      role TEXT NOT NULL CHECK (role IN ('admin', 'group_leader', 'leader', 'member')),
+      role TEXT NOT NULL CHECK (role IN ('dept_head', 'group_leader', 'leader', 'member')),
+      permission_level INTEGER NOT NULL DEFAULT 1 CHECK (permission_level IN (1, 2, 3)),
       password_hash TEXT NOT NULL,
       active INTEGER NOT NULL DEFAULT 1,
       notify_popup INTEGER NOT NULL DEFAULT 1,
@@ -217,9 +218,15 @@ export function initDatabase(dbPath, { adminInitPassword = process.env.ADMIN_INI
  * 若未來新增欄位，請在此檢查 PRAGMA table_info 後用 ALTER TABLE 補上，確保舊 DB 升級不報錯。
  */
 function ensureSchemaColumns(db) {
-  // 舊版資料庫若 users.role 的 CHECK 尚未包含 'group_leader'，自動無痛重建 users 資料表
+  // 舊版資料庫若 users.role 尚未支援 'dept_head' 或尚未有 permission_level 欄位，自動無痛重建遷移
   const usersSchema = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
-  if (usersSchema?.sql && !usersSchema.sql.includes('group_leader')) {
+  if (usersSchema?.sql && (!usersSchema.sql.includes('dept_head') || !usersSchema.sql.includes('permission_level'))) {
+    const existingCols = new Set(db.prepare('PRAGMA table_info(users)').all().map((c) => c.name));
+    const hasPermCol = existingCols.has('permission_level');
+    const permExpr = hasPermCol
+      ? 'permission_level'
+      : "CASE WHEN role = 'admin' THEN 3 WHEN role IN ('dept_head', 'group_leader', 'leader') THEN 2 ELSE 1 END";
+
     db.exec('PRAGMA foreign_keys = OFF;');
     db.exec('BEGIN;');
     try {
@@ -231,7 +238,8 @@ function ensureSchemaColumns(db) {
           group_name TEXT NOT NULL DEFAULT '未分組',
           team_name TEXT NOT NULL DEFAULT '',
           email TEXT NOT NULL DEFAULT '',
-          role TEXT NOT NULL CHECK (role IN ('admin', 'group_leader', 'leader', 'member')),
+          role TEXT NOT NULL CHECK (role IN ('dept_head', 'group_leader', 'leader', 'member')),
+          permission_level INTEGER NOT NULL DEFAULT 1 CHECK (permission_level IN (1, 2, 3)),
           password_hash TEXT NOT NULL,
           active INTEGER NOT NULL DEFAULT 1,
           notify_popup INTEGER NOT NULL DEFAULT 1,
@@ -239,8 +247,12 @@ function ensureSchemaColumns(db) {
           remind_days INTEGER NOT NULL DEFAULT 3,
           created_at TEXT NOT NULL
         );
-        INSERT INTO users_new (id, username, display_name, group_name, team_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
-        SELECT id, username, display_name, group_name, team_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at FROM users;
+        INSERT INTO users_new (id, username, display_name, group_name, team_name, email, role, permission_level, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
+        SELECT id, username, display_name, group_name, team_name, email,
+               CASE WHEN role = 'admin' THEN 'dept_head' ELSE role END,
+               ${permExpr},
+               password_hash, active, notify_popup, notify_desktop, remind_days, created_at
+        FROM users;
         DROP TABLE users;
         ALTER TABLE users_new RENAME TO users;
       `);
@@ -290,13 +302,13 @@ function seedInitialData(db, adminInitPassword) {
   try {
     const insertSetting = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
     insertSetting.run('deptName', DEPT_NAME);
-    insertSetting.run('subtitle', '技術部 6 Group・30 組｜個人化作業追蹤・自動提醒・公司內網入口');
-    insertSetting.run('updatedBy', '技術部行政窗口');
-    insertSetting.run('version', '1.10.0');
+    insertSetting.run('subtitle', DEFAULT_SITE_TEXT.subtitle);
+    insertSetting.run('updatedBy', DEFAULT_SITE_TEXT.updatedBy);
+    insertSetting.run('version', '2.0.0');
 
     const insertUser = db.prepare(`
-      INSERT INTO users (id, username, display_name, group_name, team_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 3, ?)
+      INSERT INTO users (id, username, display_name, group_name, team_name, email, role, permission_level, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 3, ?)
     `);
 
     const roster = generateTechDeptRoster();
@@ -309,7 +321,8 @@ function seedInitialData(db, adminInitPassword) {
         u.teamName,
         u.email,
         u.role,
-        u.role === 'admin' ? adminPwd : memberDefaultPwd,
+        u.permissionLevel ?? 1,
+        u.permissionLevel === 3 ? adminPwd : memberDefaultPwd,
         now
       );
     }
@@ -320,9 +333,9 @@ function seedInitialData(db, adminInitPassword) {
     `);
 
     const seedTasks = [
-      ['t01', '每月工時表核對', '確認加班與請假紀錄無誤後送出', 'routine', '每月', 'dept', 'all', 'all', nowIsoMinute(16), 'https://intranet.example.local/timesheet', 1, 'u_admin'],
-      ['t02', '年底資訊安全宣導測驗', '完成公司內網資安宣導測驗並保留完成編號', 'once', '單次', 'both', 'all', 'all', nowIsoMinute(-18), 'https://intranet.example.local/security-quiz', 1, 'u_admin'],
-      ['t03', '技術group 1 第1組每週工作週報', '於內網週報區填寫本週進度與下週重點', 'routine', '每週', 'team', '技術group 1', '第1組', nowIsoMinute(42), '', 1, 'u_wang'],
+      ['t01', '每月工時表核對', '確認加班與請假紀錄無誤後送出', 'routine', '每月', 'dept', 'all', 'all', nowIsoMinute(16), 'https://portal.example.local/timesheet', 1, 'u_admin'],
+      ['t02', '年底資訊安全宣導測驗', '完成部門資安宣導測驗並保留完成編號', 'once', '單次', 'both', 'all', 'all', nowIsoMinute(-18), 'https://portal.example.local/security-quiz', 1, 'u_admin'],
+      ['t03', '技術group 1 第1組每週工作週報', '於共用週報區填寫本週進度與下週重點', 'routine', '每週', 'team', '技術group 1', '第1組', nowIsoMinute(42), '', 1, 'u_wang'],
       ['t04', '技術group 2 第1組設備校驗紀錄', '確認技術group 2 第1組測試機台標籤與校驗日期', 'once', '單次', 'team', '技術group 2', '第1組', nowIsoMinute(96), '', 1, 'u_chang'],
       ['t05', '部門設備盤點表', '核對配發筆電與資產編號', 'routine', '每季', 'dept', 'all', 'all', nowIsoMinute(168), '', 0, 'u_admin'],
     ];
@@ -330,76 +343,76 @@ function seedInitialData(db, adminInitPassword) {
       insertTask.run(...t, now);
     }
 
-  const insertSub = db.prepare(`
-    INSERT INTO submissions (task_id, user_id, status, note, reject_reason, submitted_at, reviewed_by, reviewed_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `);
+    const insertSub = db.prepare(`
+      INSERT INTO submissions (task_id, user_id, status, note, reject_reason, submitted_at, reviewed_by, reviewed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
 
-  const seedSubs = [
-    ['t01', 'u_admin', 'confirmed', '已於系統確認', '', now, 'u_admin', now],
-    ['t01', 'u_wang', 'confirmed', '第一組工時已核對', '', now, 'u_admin', now],
-    ['t01', 'u_chen', 'pending', '已完成核對，請審核', '', now, null, ''],
-    ['t01', 'u_wu', 'confirmed', 'OK', '', now, 'u_admin', now],
-    ['t02', 'u_admin', 'confirmed', '測驗 100 分', '', now, 'u_admin', now],
-    ['t02', 'u_wang', 'confirmed', '完成編號 #A8821', '', now, 'u_admin', now],
-    ['t02', 'u_chang', 'rejected', '已補考', '截圖未包含個人工號，請重新確認並回報', now, 'u_admin', now],
-    ['t03', 'u_chen', 'pending', '已上傳至週報夾', '', now, null, ''],
-    ['t05', 'u_admin', 'confirmed', '', '', now, 'u_admin', now],
-    ['t05', 'u_wang', 'confirmed', '', '', now, 'u_admin', now],
-    ['t05', 'u_chen', 'confirmed', '', '', now, 'u_admin', now],
-    ['t05', 'u_chang', 'confirmed', '', '', now, 'u_admin', now],
-    ['t05', 'u_lee', 'confirmed', '', '', now, 'u_admin', now],
-    ['t05', 'u_wu', 'confirmed', '', '', now, 'u_admin', now],
-  ];
-  for (const s of seedSubs) {
-    insertSub.run(...s);
-  }
+    const seedSubs = [
+      ['t01', 'u_admin', 'confirmed', '已於系統確認', '', now, 'u_admin', now],
+      ['t01', 'u_wang', 'confirmed', '第一組工時已核對', '', now, 'u_admin', now],
+      ['t01', 'u_chen', 'pending', '已完成核對，請審核', '', now, null, ''],
+      ['t01', 'u_wu', 'confirmed', 'OK', '', now, 'u_admin', now],
+      ['t02', 'u_admin', 'confirmed', '測驗 100 分', '', now, 'u_admin', now],
+      ['t02', 'u_wang', 'confirmed', '完成編號 #A8821', '', now, 'u_admin', now],
+      ['t02', 'u_chang', 'rejected', '已補考', '截圖未包含個人工號，請重新確認並回報', now, 'u_admin', now],
+      ['t03', 'u_chen', 'pending', '已上傳至週報夾', '', now, null, ''],
+      ['t05', 'u_admin', 'confirmed', '', '', now, 'u_admin', now],
+      ['t05', 'u_wang', 'confirmed', '', '', now, 'u_admin', now],
+      ['t05', 'u_chen', 'confirmed', '', '', now, 'u_admin', now],
+      ['t05', 'u_chang', 'confirmed', '', '', now, 'u_admin', now],
+      ['t05', 'u_lee', 'confirmed', '', '', now, 'u_admin', now],
+      ['t05', 'u_wu', 'confirmed', '', '', now, 'u_admin', now],
+    ];
+    for (const s of seedSubs) {
+      insertSub.run(...s);
+    }
 
-  const insertNotif = db.prepare(`
-    INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, 0, ?)
-  `);
-  insertNotif.run(newId('n'), 'u_lee', 'chase', '主管催繳提醒：年底資訊安全宣導測驗', '此項單次作業已超過截止時間，請盡速完成並於系統點選「回報已繳交」。', 't02', now);
-  insertNotif.run(newId('n'), 'u_chang', 'rejected', '作業退回重交：年底資訊安全宣導測驗', '退回原因：截圖未包含個人工號，請重新確認並回報。', 't02', now);
-  insertNotif.run(newId('n'), 'u_admin', 'review', '待審核通知：1 筆同仁已回報繳交', '陳大華（每月工時表核對）已回報完成，等待審核。', 't01', now);
+    const insertNotif = db.prepare(`
+      INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+    `);
+    insertNotif.run(newId('n'), 'u_lee', 'chase', '主管催繳提醒：年底資訊安全宣導測驗', '此項單次作業已超過截止時間，請盡速完成並於系統點選「回報已繳交」。', 't02', now);
+    insertNotif.run(newId('n'), 'u_chang', 'rejected', '作業退回重交：年底資訊安全宣導測驗', '退回原因：截圖未包含個人工號，請重新確認並回報。', 't02', now);
+    insertNotif.run(newId('n'), 'u_admin', 'review', '待審核通知：1 筆同仁已回報繳交', '陳大華（每月工時表核對）已回報完成，等待審核。', 't01', now);
 
-  const insertNotice = db.prepare(`
-    INSERT INTO announcements (id, title, content, category, pinned, author, date, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  insertNotice.run('a01', 'DT首頁內網線上版啟用說明', '即日起請使用個人內網帳號登入，系統將自動追蹤個人待辦作業，並在到期前自動跳出通知提醒。', '重要', 1, '部門行政窗口', todayDateStr(), now);
-  insertNotice.run('a02', '部門週會簡報格式更新', '自本週起統一使用新版週報公版，請各組於每週五前完成回報。', '例行', 0, '部門主管', todayDateStr(), now);
+    const insertNotice = db.prepare(`
+      INSERT INTO announcements (id, title, content, category, pinned, author, date, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    insertNotice.run('a01', '技術部作業平台啟用說明', '即日起請使用個人帳號登入，系統將自動追蹤個人待辦作業，並在到期前自動跳出通知提醒。', '重要', 1, '部門行政窗口', todayDateStr(), now);
+    insertNotice.run('a02', '部門週會簡報格式更新', '自本週起統一使用新版週報公版，請各組於每週五前完成回報。', '例行', 0, '部門主管', todayDateStr(), now);
 
-  const insertLink = db.prepare(`
-    INSERT INTO links (id, title, subtitle, type, url, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `);
-  insertLink.run('l01', '部門共用檔案入口', '公司內網檔案伺服器（點此複製路徑）', 'folder', '\\\\intranet-nas\\技術部\\共用資料夾', now);
-  insertLink.run('l02', '週報簡報公版', '最新部門公版範本（點此複製路徑）', 'ppt', '\\\\intranet-nas\\技術部\\公版\\週報簡報公版.pptx', now);
-  insertLink.run('l03', '資安宣導教材與 SOP', '內網知識庫文件（點此複製路徑）', 'pdf', '\\\\intranet-nas\\技術部\\SOP\\資安宣導教材.pdf', now);
-  insertLink.run('l04', '公司內網差勤與表單系統', '網頁系統（點擊直接開啟）', 'web', 'https://intranet.example.local/hr', now);
+    const insertLink = db.prepare(`
+      INSERT INTO links (id, title, subtitle, type, url, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+    insertLink.run('l01', '部門共用檔案入口', '共用檔案伺服器（點此複製路徑）', 'folder', '\\\\fileserver\\技術部\\共用資料夾', now);
+    insertLink.run('l02', '週報簡報公版', '最新部門公版範本（點此複製路徑）', 'ppt', '\\\\fileserver\\技術部\\公版\\週報簡報公版.pptx', now);
+    insertLink.run('l03', '資安宣導教材與 SOP', '部門知識庫文件（點此複製路徑）', 'pdf', '\\\\fileserver\\技術部\\SOP\\資安宣導教材.pdf', now);
+    insertLink.run('l04', '差勤與表單系統', '網頁系統（點擊直接開啟）', 'web', 'https://portal.example.local/hr', now);
 
-  const insertView = db.prepare(`
-    INSERT INTO item_views (item_type, item_id, user_id, first_viewed_at, last_viewed_at, view_count)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `);
-  const seedViews = [
-    ['task', 't01', 'u_admin', now, now, 2],
-    ['task', 't01', 'u_wang', now, now, 1],
-    ['task', 't01', 'u_chen', now, now, 1],
-    ['task', 't01', 'u_wu', now, now, 1],
-    ['task', 't02', 'u_admin', now, now, 2],
-    ['task', 't02', 'u_wang', now, now, 1],
-    ['task', 't02', 'u_chang', now, now, 2],
-    ['announcement', 'a01', 'u_admin', now, now, 1],
-    ['announcement', 'a01', 'u_wang', now, now, 1],
-    ['announcement', 'a01', 'u_wu', now, now, 1],
-    ['link', 'l01', 'u_admin', now, now, 3],
-    ['link', 'l01', 'u_wang', now, now, 1],
-  ];
-  for (const v of seedViews) {
-    insertView.run(...v);
-  }
+    const insertView = db.prepare(`
+      INSERT INTO item_views (item_type, item_id, user_id, first_viewed_at, last_viewed_at, view_count)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+    const seedViews = [
+      ['task', 't01', 'u_admin', now, now, 2],
+      ['task', 't01', 'u_wang', now, now, 1],
+      ['task', 't01', 'u_chen', now, now, 1],
+      ['task', 't01', 'u_wu', now, now, 1],
+      ['task', 't02', 'u_admin', now, now, 2],
+      ['task', 't02', 'u_wang', now, now, 1],
+      ['task', 't02', 'u_chang', now, now, 2],
+      ['announcement', 'a01', 'u_admin', now, now, 1],
+      ['announcement', 'a01', 'u_wang', now, now, 1],
+      ['announcement', 'a01', 'u_wu', now, now, 1],
+      ['link', 'l01', 'u_admin', now, now, 3],
+      ['link', 'l01', 'u_wang', now, now, 1],
+    ];
+    for (const v of seedViews) {
+      insertView.run(...v);
+    }
     db.exec('COMMIT;');
   } catch (err) {
     db.exec('ROLLBACK;');
@@ -409,7 +422,7 @@ function seedInitialData(db, adminInitPassword) {
 
 export function getPortalSettings(db) {
   const rows = db.prepare('SELECT key, value FROM settings').all();
-  const obj = { ...DEFAULT_SITE_TEXT, version: '1.10.0' };
+  const obj = { ...DEFAULT_SITE_TEXT, version: '2.0.0' };
   for (const r of rows) obj[r.key] = r.value;
   return obj;
 }
@@ -424,6 +437,7 @@ export function sanitizeUserPublic(row) {
     teamName: row.team_name || '',
     email: row.email,
     role: row.role,
+    permissionLevel: Number(row.permission_level ?? 1),
     active: Boolean(row.active),
     notifyPopup: Boolean(row.notify_popup),
     notifyDesktop: Boolean(row.notify_desktop),

@@ -62,15 +62,14 @@ dt-portal-online/
 ## 3. 核心業務規則（修改前務必確認）
 
 1. **組織編制（`public/roster.js`）**
-   - 部門名稱預設為「**技術部**」，採四層架構：**部門長（`admin`）→ Group Leader（`group_leader`）→ Team Leader（`leader`）→ Member（`member`）**。
-   - 預設共有 **6 個 Group**（`技術group 1` ～ `技術group 6`，各含 1 位 `group_leader`：`g1_gl` ～ `g6_gl`），每個 Group 各有 **5 個組**（`第1組` ～ `第5組`，共 30 組，每組 3～5 人），加上 1 名部門長 `makoto`（`admin`），全體合計 **120 人**；管理員可於四層樹狀組織圖上隨時新增任意數量的 Group、Team 或 Member。
-   - 預設體驗帳號：`makoto`（`Admin@2026`，部門長）、`g1_gl`（`Member@2026`，`技術group 1` Group Leader）、`wang`（`Member@2026`，`技術group 1 / 第1組` Team Leader）、`lee`（`Member@2026`，`技術group 2 / 第1組` Member）。
+   - 部門名稱預設為「**技術部**」，採四層架構：**部門長（`dept_head`）→ Group Leader（`group_leader`）→ Team Leader（`leader`）→ Member（`member`）**。
+   - 預設共有 **6 個 Group**（`技術group 1` ～ `技術group 6`，各含 1 位 `group_leader`：`g1_gl` ～ `g6_gl`），每個 Group 各有 **5 個組**（`第1組` ～ `第5組`，共 30 組，每組 3～5 人），加上 1 名部門長 `lin_dh`（`林志明`），全體合計 **120 人**；網頁管理員（預設為 `技術group 1 / 第1組` 的 `makoto`，`permissionLevel: 3`）本身就在組織圖內，不獨立於圖外。
+   - 預設體驗帳號：`makoto`（`Admin@2026`，第1組 Member・權限 3 可管理網頁）、`lin_dh`（`Member@2026`，部門長・權限 2 可新增內容）、`wang`（`Member@2026`，`技術group 1 / 第1組` Team Leader・權限 2）、`lee`（`Member@2026`，`技術group 2 / 第1組` Member・權限 1 僅瀏覽）。
 
-2. **角色權限（RBAC）、防球員兼裁判與個人關聯可見隔離**
-   - `admin`（部門長／系統管理員）：可透過四層樹狀組織圖管理所有成員與彈性新增 Group／Team／Member、指派作業、編輯與刪除已發布內容、自訂全站顯示文字；僅能看到自己派發或與自己有關的作業，催繳對象不含自己或其他管理員。
-   - `group_leader`（Group Leader）：可建立所屬 Group 全體或指定組別的作業（自動鎖定自己所屬 Group）；**嚴禁自行審核自己的繳交（403）**，可審核與催繳所屬 Group 內的 `leader` 與 `member`。
-   - `leader`（Team Leader）：僅能建立 `team` 層級作業（自動鎖定自己所屬 Group／組別，且派發主管本人不列入受派繳交名單）；**嚴禁自行審核自己的繳交（防球員兼裁判，回傳 403）**，僅能審核與催繳自己組內的 `member`。
-   - `member`（一般同仁）：只能檢視適用自己的作業，不可檢視或回報其他組別的作業。
+2. **職位與 3 級網頁權限分離（RBAC）、防球員兼裁判與個人關聯可見隔離**
+   - **`permissionLevel = 1`（只能瀏覽）**：僅可檢視與自己有關的作業、公告與常用連結，並回報個人繳交。
+   - **`permissionLevel = 2`（可以新增內容，不能管理網頁）**：可新增作業（依職位決定可派發範圍）、發布公告／連結，以及審核與催繳直屬底下人員（嚴禁自行審核自己，403）；不可修改組織圖、他人權限或網站設定。
+   - **`permissionLevel = 3`（可以新增內容，也可以管理網頁）**：完整管理權限，可調整組織圖、設定任一成員的 3 級權限、編輯／刪除已發布內容與自訂網站顯示文字（系統強制至少保留 1 位啟用中權限 3 成員）。
    - 強制規則（後端 `canUserViewTask` / `isSubordinateOf` 與前端 Demo `canDemoUserViewTask` / `isDemoSubordinateOf` 必須一致）：**每個人只看得到跟自己有關的作業（自己派發或適用對象包含自己），且只能對直屬底下人員審核與催繳**。
 
 3. **詳閱 10 秒門檻、詳情專屬連結與通知自動消除**

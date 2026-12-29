@@ -21,7 +21,7 @@
   const { SCHEMA: SITE_TEXT_SCHEMA, DEFAULT_TEXT: DEFAULT_SITE_TEXT } = globalThis.DTPortalSiteText;
 
   // 【可修改】離線體驗模式的 localStorage 鍵名（變更資料結構時建議升版）
-  const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_10';
+  const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v2_0';
   const DEMO_SESSION_KEY = 'dt_portal_online_demo_uid_v1';
   // 當瀏覽器於 file:// 模式下限制 storage 讀寫時，自動退回記憶體暫存確保不報錯
   let memoryDemoDb = null;
@@ -76,7 +76,8 @@
     const now = nowTimestamp();
     const users = generateTechDeptRoster().map((u) => ({
       ...u,
-      demoPass: u.role === 'admin' ? 'Admin@2026' : 'Member@2026',
+      permissionLevel: u.permissionLevel ?? 1,
+      demoPass: u.permissionLevel === 3 ? 'Admin@2026' : 'Member@2026',
       active: true,
       notifyPopup: true,
       notifyDesktop: true,
@@ -86,13 +87,13 @@
     return {
       settings: {
         ...DEFAULT_SITE_TEXT,
-        version: '1.10.0',
+        version: '2.0.0',
       },
       users,
       tasks: [
         {
           id: 't01', title: '每月工時表核對', desc: '確認加班與請假紀錄無誤後送出', taskType: 'routine', cycle: '每月',
-          trackerLevel: 'dept', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(16), linkUrl: 'https://intranet.example.local/timesheet', trackMissing: true, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
+          trackerLevel: 'dept', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(16), linkUrl: 'https://portal.example.local/timesheet', trackMissing: true, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
           submissions: [
             { userId: 'u_admin', status: 'confirmed', note: '已確認', rejectReason: '', submittedAt: now },
             { userId: 'u_wang', status: 'confirmed', note: '技術group 1 第1組工時已核對', rejectReason: '', submittedAt: now },
@@ -101,8 +102,8 @@
           ],
         },
         {
-          id: 't02', title: '年底資訊安全宣導測驗', desc: '完成公司內網資安宣導測驗並保留完成編號', taskType: 'once', cycle: '單次',
-          trackerLevel: 'both', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(-18), linkUrl: 'https://intranet.example.local/security-quiz', trackMissing: true, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
+          id: 't02', title: '年底資訊安全宣導測驗', desc: '完成部門資安宣導測驗並保留完成編號', taskType: 'once', cycle: '單次',
+          trackerLevel: 'both', targetGroup: 'all', targetTeam: 'all', dueDate: nowTimestamp(-18), linkUrl: 'https://portal.example.local/security-quiz', trackMissing: true, createdBy: 'u_admin', createdAt: now, updatedAt: '', updatedBy: '',
           submissions: [
             { userId: 'u_admin', status: 'confirmed', note: '測驗 100 分', rejectReason: '', submittedAt: now },
             { userId: 'u_wang', status: 'confirmed', note: '完成編號 #A8821', rejectReason: '', submittedAt: now },
@@ -110,7 +111,7 @@
           ],
         },
         {
-          id: 't03', title: '技術group 1 第1組每週工作週報', desc: '於內網週報區填寫本週進度與下週重點', taskType: 'routine', cycle: '每週',
+          id: 't03', title: '技術group 1 第1組每週工作週報', desc: '於共用週報區填寫本週進度與下週重點', taskType: 'routine', cycle: '每週',
           trackerLevel: 'team', targetGroup: '技術group 1', targetTeam: '第1組', dueDate: nowTimestamp(42), linkUrl: '', trackMissing: true, createdBy: 'u_wang', createdAt: now, updatedAt: '', updatedBy: '',
           submissions: [
             { userId: 'u_chen', status: 'pending', note: '已上傳至週報夾', rejectReason: '', submittedAt: now },
@@ -135,14 +136,14 @@
         { id: 'n03', userId: 'u_admin', type: 'review', title: '待審核通知：1 筆同仁已回報繳交', body: '陳大華（每月工時表核對）已回報完成，等待審核。', taskId: 't01', isRead: false, createdAt: now },
       ],
       announcements: [
-        { id: 'a01', title: '技術部內網線上版啟用說明', content: '即日起請使用個人內網帳號登入，系統將自動追蹤個人待辦作業，並在到期前自動跳出通知提醒。', category: '重要', pinned: true, author: '技術部行政窗口', date: todayDate(), updatedAt: '', updatedBy: '' },
+        { id: 'a01', title: '技術部作業平台啟用說明', content: '即日起請使用個人帳號登入，系統將自動追蹤個人待辦作業，並在到期前自動跳出通知提醒。', category: '重要', pinned: true, author: '技術部行政窗口', date: todayDate(), updatedAt: '', updatedBy: '' },
         { id: 'a02', title: '部門週會簡報格式更新', content: '自本週起統一使用新版週報公版，請各 Group 與各組於每週五前完成回報。', category: '例行', pinned: false, author: '部門主管', date: todayDate(), updatedAt: '', updatedBy: '' },
       ],
       links: [
-        { id: 'l01', title: '部門共用檔案入口', subtitle: '公司內網檔案伺服器（點此複製路徑）', type: 'folder', url: '\\\\intranet-nas\\技術部\\共用資料夾', updatedAt: '', updatedBy: '' },
-        { id: 'l02', title: '週報簡報公版', subtitle: '最新部門公版範本（點此複製路徑）', type: 'ppt', url: '\\\\intranet-nas\\技術部\\公版\\週報簡報公版.pptx', updatedAt: '', updatedBy: '' },
-        { id: 'l03', title: '資安宣導教材與 SOP', subtitle: '內網知識庫文件（點此複製路徑）', type: 'pdf', url: '\\\\intranet-nas\\技術部\\SOP\\資安宣導教材.pdf', updatedAt: '', updatedBy: '' },
-        { id: 'l04', title: '公司內網差勤與表單系統', subtitle: '網頁系統（點擊直接開啟）', type: 'web', url: 'https://intranet.example.local/hr', updatedAt: '', updatedBy: '' },
+        { id: 'l01', title: '部門共用檔案入口', subtitle: '共用檔案伺服器（點此複製路徑）', type: 'folder', url: '\\\\fileserver\\技術部\\共用資料夾', updatedAt: '', updatedBy: '' },
+        { id: 'l02', title: '週報簡報公版', subtitle: '最新部門公版範本（點此複製路徑）', type: 'ppt', url: '\\\\fileserver\\技術部\\公版\\週報簡報公版.pptx', updatedAt: '', updatedBy: '' },
+        { id: 'l03', title: '資安宣導教材與 SOP', subtitle: '部門知識庫文件（點此複製路徑）', type: 'pdf', url: '\\\\fileserver\\技術部\\SOP\\資安宣導教材.pdf', updatedAt: '', updatedBy: '' },
+        { id: 'l04', title: '差勤與表單系統', subtitle: '網頁系統（點擊直接開啟）', type: 'web', url: 'https://portal.example.local/hr', updatedAt: '', updatedBy: '' },
       ],
       views: [
         { itemType: 'task', itemId: 't01', userId: 'u_admin', firstViewedAt: now, lastViewedAt: now, viewCount: 2 },
@@ -204,13 +205,19 @@
     return (tGroup === 'all' || u.groupName === tGroup) && (tTeam === 'all' || u.teamName === tTeam);
   }
 
-  const VALID_DEMO_ROLES = ['admin', 'group_leader', 'leader', 'member'];
-  const isDemoManager = (u) => Boolean(u && (u.role === 'admin' || u.role === 'group_leader' || u.role === 'leader'));
+  const VALID_DEMO_ROLES = ['dept_head', 'group_leader', 'leader', 'member'];
+  const normalizeDemoPerm = (val, fallback = 1) => {
+    const n = Number(val);
+    return (n === 1 || n === 2 || n === 3) ? n : fallback;
+  };
+  const isDemoWebAdmin = (u) => Boolean(u && Number(u.permissionLevel ?? 1) >= 3);
+  const isDemoManager = (u) => Boolean(u && Number(u.permissionLevel ?? 1) >= 2);
 
   function isDemoSubordinateOf(manager, targetUser) {
     if (!manager || !targetUser) return false;
     if (targetUser.id === manager.id) return false;
-    if (manager.role === 'admin') return targetUser.role !== 'admin';
+    if (isDemoWebAdmin(manager)) return !isDemoWebAdmin(targetUser);
+    if (manager.role === 'dept_head') return targetUser.role !== 'dept_head';
     if (manager.role === 'group_leader') {
       if (targetUser.role !== 'leader' && targetUser.role !== 'member') return false;
       return targetUser.groupName === manager.groupName;
@@ -260,7 +267,7 @@
       mode: 'demo',
       user: pubUser,
       csrfToken: 'demo',
-      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}), version: '1.10.0' },
+      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}), version: '2.0.0' },
       members: activeMembers,
       tasks,
       notifications: db.notifications.filter(
@@ -272,7 +279,7 @@
         (v) => activeIdSet.has(v.userId) && (v.itemType !== 'task' || visibleTaskIds.has(v.itemId))
       ),
     };
-    if (rawUser.role === 'admin') {
+    if (isDemoWebAdmin(rawUser)) {
       payload.allUsers = db.users.map(stripDemoUser);
     }
     return payload;
@@ -471,10 +478,10 @@
     if (!isDemoManager(me)) throw new Error('權限不足：僅限部門長、Group Leader 或 Team Leader 操作');
     if (!canDemoUserViewTask(me, task)) throw new Error('權限不足：無法審核非所屬層級或組別的作業');
     if (!targetUser) throw new Error('找不到該成員');
-    if (userId === me.id && me.role !== 'admin') {
+    if (userId === me.id && !isDemoWebAdmin(me)) {
       throw new Error('不可自行審核自己的作業（球員兼裁判），請由更高層級主管審核');
     }
-    if (me.role !== 'admin' && !isDemoSubordinateOf(me, targetUser)) {
+    if (!isDemoWebAdmin(me) && !isDemoSubordinateOf(me, targetUser)) {
       throw new Error('權限不足：僅可審核自己直屬底下的成員');
     }
     if (!isUserInDemoTaskScope(targetUser, task)) throw new Error('該成員不在此作業的適用範圍內');
@@ -543,14 +550,14 @@
     const now = nowTimestamp();
     const taskType = payload.taskType === 'once' ? 'once' : 'routine';
     const cycle = String(payload.cycle || '').trim() || (taskType === 'once' ? '單次' : '每月');
-    const trackerLevel = me.role === 'leader' || me.role === 'group_leader' ? 'team' : (payload.trackerLevel || 'dept');
-    const targetGroup = me.role === 'leader' || me.role === 'group_leader' ? me.groupName : (payload.targetGroup || 'all');
-    const targetTeam =
-      me.role === 'leader'
-        ? (me.teamName || 'all')
-        : me.role === 'group_leader'
-          ? (payload.targetTeam || 'all')
-          : (targetGroup === 'all' ? 'all' : (payload.targetTeam || 'all'));
+    const canAssignDept = isDemoWebAdmin(me) || me.role === 'dept_head';
+    const trackerLevel = !canAssignDept ? 'team' : (payload.trackerLevel || 'dept');
+    const targetGroup = !canAssignDept ? me.groupName : (payload.targetGroup || 'all');
+    const targetTeam = canAssignDept
+      ? (targetGroup === 'all' ? 'all' : (payload.targetTeam || 'all'))
+      : me.role === 'group_leader'
+        ? (payload.targetTeam || 'all')
+        : (me.teamName || 'all');
     db.tasks.unshift({ ...payload, id, taskType, cycle, trackerLevel, targetGroup, targetTeam, linkUrl: cleanLink, trackMissing: true, createdBy: me.id, createdAt: now, updatedAt: '', updatedBy: '', submissions: [] });
     for (const u of db.users) {
       if (u.active && u.id !== me.id && (targetGroup === 'all' || u.groupName === targetGroup) && (targetTeam === 'all' || u.teamName === targetTeam)) {
@@ -581,7 +588,7 @@
     }
     const db = loadDemoDb();
     const me = db.users.find((u) => u.id === getSessionUid());
-    if (!me || me.role !== 'admin') throw new Error('僅限系統管理員編輯已發布內容');
+    if (!isDemoWebAdmin(me)) throw new Error('僅限網頁管理員（權限 3）編輯已發布內容');
     const t = db.tasks.find((x) => x.id === taskId);
     if (!t) throw new Error('找不到該作業項目');
     t.title = String(payload.title || '').trim() || t.title;
@@ -608,7 +615,7 @@
     const me = db.users.find((u) => u.id === getSessionUid());
     const t = db.tasks.find((x) => x.id === taskId);
     if (!t) throw new Error('找不到該作業項目');
-    if (me?.role !== 'admin' && t.createdBy !== me?.id) throw new Error('權限不足：僅管理員或建立該作業的主管可刪除');
+    if (!isDemoWebAdmin(me) && t.createdBy !== me?.id) throw new Error('權限不足：僅網頁管理員或建立該作業的主管可刪除');
     db.tasks = db.tasks.filter((x) => x.id !== taskId);
     db.views = (db.views || []).filter((v) => !(v.itemType === 'task' && v.itemId === taskId));
     saveDemoDb(db);
@@ -635,7 +642,7 @@
     }
     const db = loadDemoDb();
     const me = db.users.find((u) => u.id === getSessionUid());
-    if (!me || me.role !== 'admin') throw new Error('僅限系統管理員編輯已發布內容');
+    if (!isDemoWebAdmin(me)) throw new Error('僅限網頁管理員（權限 3）編輯已發布內容');
     const a = db.announcements.find((x) => x.id === id);
     if (!a) throw new Error('找不到該公告項目');
     a.title = String(payload.title || '').trim() || a.title;
@@ -655,7 +662,7 @@
     }
     const db = loadDemoDb();
     const me = db.users.find((u) => u.id === getSessionUid());
-    if (!me || me.role !== 'admin') throw new Error('權限不足：僅限系統管理員操作');
+    if (!isDemoWebAdmin(me)) throw new Error('權限不足：僅限網頁管理員（權限 3）操作');
     const exists = db.announcements.some((a) => a.id === id);
     if (!exists) throw new Error('找不到該公告項目');
     db.announcements = db.announcements.filter((a) => a.id !== id);
@@ -688,7 +695,7 @@
     }
     const db = loadDemoDb();
     const me = db.users.find((u) => u.id === getSessionUid());
-    if (!me || me.role !== 'admin') throw new Error('僅限系統管理員編輯已發布內容');
+    if (!isDemoWebAdmin(me)) throw new Error('僅限網頁管理員（權限 3）編輯已發布內容');
     const l = db.links.find((x) => x.id === id);
     if (!l) throw new Error('找不到該連結項目');
     l.title = String(payload.title || '').trim() || l.title;
@@ -708,7 +715,7 @@
     }
     const db = loadDemoDb();
     const me = db.users.find((u) => u.id === getSessionUid());
-    if (!me || me.role !== 'admin') throw new Error('權限不足：僅限系統管理員操作');
+    if (!isDemoWebAdmin(me)) throw new Error('權限不足：僅限網頁管理員（權限 3）操作');
     const exists = db.links.some((l) => l.id === id);
     if (!exists) throw new Error('找不到該連結項目');
     db.links = db.links.filter((l) => l.id !== id);
@@ -723,13 +730,17 @@
       return res.bootstrap;
     }
     const db = loadDemoDb();
+    const me = db.users.find((x) => x.id === getSessionUid() && x.active);
+    if (!isDemoWebAdmin(me)) throw new Error('權限不足：僅限網頁管理員（權限 3）操作');
     const username = String(payload.username || '').trim().toLowerCase();
     if (!/^[a-z0-9._-]{2,40}$/.test(username)) throw new Error('帳號僅允許 2–40 碼英數字及 . _ -');
     if ((payload.password || '').length < 8) throw new Error('密碼長度至少需要 8 個字元');
     if (db.users.some((u) => u.username === username)) throw new Error('此登入帳號已存在');
+    const role = VALID_DEMO_ROLES.includes(payload.role) ? payload.role : 'member';
+    const permissionLevel = normalizeDemoPerm(payload.permissionLevel, role === 'member' ? 1 : 2);
     db.users.push({
       id: uid('u'), username, displayName: payload.displayName, groupName: payload.groupName || '未分組',
-      teamName: payload.teamName || '', email: '', role: VALID_DEMO_ROLES.includes(payload.role) ? payload.role : 'member', demoPass: payload.password, active: true,
+      teamName: payload.teamName || '', email: '', role, permissionLevel, demoPass: payload.password, active: true,
       notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: nowTimestamp(),
     });
     saveDemoDb(db);
@@ -740,7 +751,7 @@
     return this.updateUser(userId, { active });
   }
 
-  /** 管理員編輯成員資料（姓名、所屬 Group／組別、角色權限、啟用狀態、選填重設密碼） */
+  /** 管理員編輯成員資料（姓名、所屬 Group／組別、組織職位、3 級網頁權限、啟用狀態、選填重設密碼） */
   async updateUser(userId, payload) {
     if (this.mode === 'server') {
       const res = await this.serverFetch(`/api/users/${encodeURIComponent(userId)}`, { method: 'PATCH', body: payload });
@@ -748,15 +759,18 @@
     }
     const db = loadDemoDb();
     const me = db.users.find((x) => x.id === getSessionUid() && x.active);
-    if (!me || me.role !== 'admin') throw new Error('權限不足：僅限系統管理員操作');
+    if (!isDemoWebAdmin(me)) throw new Error('權限不足：僅限網頁管理員（權限 3）操作');
     const u = db.users.find((x) => x.id === userId);
     if (!u) throw new Error('找不到該帳號');
 
     const nextRole = VALID_DEMO_ROLES.includes(payload.role) ? payload.role : u.role;
+    const nextPerm = payload.permissionLevel !== undefined
+      ? normalizeDemoPerm(payload.permissionLevel, Number(u.permissionLevel ?? 1))
+      : Number(u.permissionLevel ?? 1);
     const nextActive = payload.active !== undefined ? Boolean(payload.active) : u.active;
-    if (u.role === 'admin' && (nextRole !== 'admin' || !nextActive)) {
-      const otherAdmins = db.users.filter((x) => x.role === 'admin' && x.active && x.id !== userId).length;
-      if (otherAdmins < 1) throw new Error('系統至少須保留 1 位啟用中的管理員');
+    if (Number(u.permissionLevel ?? 1) >= 3 && (nextPerm < 3 || !nextActive)) {
+      const otherAdmins = db.users.filter((x) => Number(x.permissionLevel ?? 1) >= 3 && x.active && x.id !== userId).length;
+      if (otherAdmins < 1) throw new Error('系統至少須保留 1 位啟用中的網頁管理員（權限 3）');
     }
 
     if (payload.displayName !== undefined) {
@@ -780,6 +794,7 @@
       u.demoPass = String(payload.resetPassword);
     }
     u.role = nextRole;
+    u.permissionLevel = nextPerm;
     u.active = nextActive;
     saveDemoDb(db);
     return buildDemoBootstrap(db, me.id);
@@ -833,7 +848,7 @@
     }
     const db = loadDemoDb();
     const me = db.users.find((u) => u.id === getSessionUid());
-    if (!me || me.role !== 'admin') throw new Error('權限不足：僅限系統管理員編輯網站顯示文字');
+    if (!isDemoWebAdmin(me)) throw new Error('權限不足：僅限網頁管理員（權限 3）編輯網站顯示文字');
     if (!db.settings) db.settings = { ...DEFAULT_SITE_TEXT, version: '1.8.1' };
     if (payload && payload.reset === true) {
       db.settings = { ...DEFAULT_SITE_TEXT, version: db.settings.version || '1.8.1' };

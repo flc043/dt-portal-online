@@ -64,33 +64,36 @@
   ];
 
   // 【可修改】固定佔位帳號（格式為 "Group編號-組編號-人編號"）
-  // 保留這 5 個帳號以確保登入頁體驗按鈕、初始作業與 tests/server.test.mjs 自動化測試一致
+  // 網頁管理員（Makoto）本身也是組織圖裡的一員（技術group 1 / 第1組），透過 permissionLevel: 3 取得管理網頁權限，與部門長分開
   const PINNED_SLOTS = {
-    '1-1-1': { id: 'u_wang', username: 'wang', displayName: '王小明', role: 'leader' },
-    '1-1-2': { id: 'u_chen', username: 'chen', displayName: '陳大華', role: 'member' },
-    '1-2-2': { id: 'u_wu', username: 'wu', displayName: '吳佩珊', role: 'member' },
-    '2-1-1': { id: 'u_chang', username: 'chang', displayName: '張志豪', role: 'leader' },
-    '2-1-2': { id: 'u_lee', username: 'lee', displayName: '李俊傑', role: 'member' },
+    '1-1-1': { id: 'u_wang', username: 'wang', displayName: '王小明', role: 'leader', permissionLevel: 2 },
+    '1-1-2': { id: 'u_chen', username: 'chen', displayName: '陳大華', role: 'member', permissionLevel: 1 },
+    '1-1-3': { id: 'u_admin', username: 'makoto', displayName: 'Makoto', role: 'member', permissionLevel: 3 },
+    '1-2-2': { id: 'u_wu', username: 'wu', displayName: '吳佩珊', role: 'member', permissionLevel: 1 },
+    '2-1-1': { id: 'u_chang', username: 'chang', displayName: '張志豪', role: 'leader', permissionLevel: 2 },
+    '2-1-2': { id: 'u_lee', username: 'lee', displayName: '李俊傑', role: 'member', permissionLevel: 1 },
   };
 
   /**
    * 產生完整技術部 120 人四層組織帳號清單（部門長 → Group Leader → Team Leader → Member）
-   * @returns {Array<{id:string, username:string, displayName:string, groupName:string, teamName:string, email:string, role:'admin'|'group_leader'|'leader'|'member'}>}
+   * 每人同時擁有獨立的 permissionLevel（1=只能瀏覽、2=可新增內容不能管理網頁、3=可新增內容也可管理網頁）
+   * @returns {Array<{id:string, username:string, displayName:string, groupName:string, teamName:string, email:string, role:'dept_head'|'group_leader'|'leader'|'member', permissionLevel:1|2|3}>}
    */
   function generateTechDeptRoster() {
     const users = [
       {
-        id: 'u_admin',
-        username: 'makoto',
-        displayName: 'Makoto（管理員）',
-        groupName: '技術部本部',
-        teamName: '管理室',
-        email: 'makoto@intranet.local',
-        role: 'admin',
+        id: 'u_dept_head',
+        username: 'lin_dh',
+        displayName: '林志明',
+        groupName: '技術部',
+        teamName: '',
+        email: 'lin_dh@dt.local',
+        role: 'dept_head',
+        permissionLevel: 2,
       },
     ];
 
-    const usedNames = new Set(['Makoto（管理員）', '王小明', '陳大華', '吳佩珊', '張志豪', '李俊傑']);
+    const usedNames = new Set(['林志明', 'Makoto', '王小明', '陳大華', '吳佩珊', '張志豪', '李俊傑']);
     let nameSeq = 0;
 
     const nextUniqueName = () => {
@@ -120,8 +123,9 @@
         displayName: nextUniqueName(),
         groupName,
         teamName: '',
-        email: `${glUsername}@intranet.local`,
+        email: `${glUsername}@dt.local`,
         role: 'group_leader',
+        permissionLevel: 2,
       });
 
       for (let tIdx = 0; tIdx < TEAMS_PER_GROUP.length; tIdx++) {
@@ -139,20 +143,23 @@
               displayName: pinned.displayName,
               groupName,
               teamName,
-              email: `${pinned.username}@intranet.local`,
+              email: `${pinned.username}@dt.local`,
               role: pinned.role,
+              permissionLevel: pinned.permissionLevel,
             });
           } else {
             const numStr = String(m).padStart(2, '0');
             const username = `g${gNum}t${tNum}_${numStr}`;
+            const isLeader = m === 1;
             users.push({
               id: `u_${username}`,
               username,
               displayName: nextUniqueName(),
               groupName,
               teamName,
-              email: `${username}@intranet.local`,
-              role: m === 1 ? 'leader' : 'member',
+              email: `${username}@dt.local`,
+              role: isLeader ? 'leader' : 'member',
+              permissionLevel: isLeader ? 2 : 1,
             });
           }
         }
