@@ -416,39 +416,22 @@
           </div>
         </div>
 
-        <!-- Admin-only User Accounts & Interactive Org Chart -->
+        <!-- Admin-only User Accounts & Interactive 4-Tier Org Chart -->
         <div class="section hidden" id="adminUsersSection">
           <div class="section-head">
             <div>
-              <div class="section-title">技術部組織圖與部門成員管理（僅管理員）</div>
-              <div class="section-sub" id="orgRosterSummaryText">以階層組織圖呈現部門成員，點擊任一成員節點即可直接編輯姓名、所屬組別、角色或重設密碼</div>
+              <div class="section-title">部門組織圖與成員管理（僅部門長／管理員）</div>
+              <div class="section-sub" id="orgRosterSummaryText">部門長 → Group Leader → Team Leader → Member｜點擊任意節點可編輯，點擊「＋」可隨時彈性新增 Group、Team 或 Member</div>
             </div>
             <div class="flex-row-sm">
               <div class="seg" role="group" aria-label="檢視模式切換">
                 <button class="seg-btn active" id="btnOrgViewChart" type="button">組織圖檢視</button>
                 <button class="seg-btn" id="btnOrgViewTable" type="button">表格檢視</button>
               </div>
-              <button class="btn btn-xs" id="btnOrgExpandAll" type="button">全部展開</button>
-              <button class="btn btn-xs" id="btnOrgCollapseAll" type="button">全部收合</button>
+              <button class="btn btn-xs btn-primary" id="btnOrgQuickAddGroup" type="button">＋ 新增 Group</button>
             </div>
           </div>
           <div class="section-body">
-            <div class="form-grid mb-12">
-              <div class="field"><label for="uNewUsername">登入帳號 *</label><input id="uNewUsername" type="text" placeholder="例如：g1t1_15"></div>
-              <div class="field"><label for="uNewName">姓名 *</label><input id="uNewName" type="text" placeholder="例如：林雅婷"></div>
-              <div class="field"><label for="uNewGroup">所屬 Group</label><input id="uNewGroup" type="text" list="orgGroupDatalist" placeholder="例如：技術group 1"></div>
-              <div class="field"><label for="uNewTeam">所屬組別</label><input id="uNewTeam" type="text" list="orgTeamDatalist" placeholder="例如：第1組"></div>
-              <div class="field">
-                <label for="uNewRole">角色權限</label>
-                <select id="uNewRole">
-                  <option value="member">一般同仁</option>
-                  <option value="leader">團隊主管</option>
-                  <option value="admin">系統管理員</option>
-                </select>
-              </div>
-              <div class="field"><label for="uNewPassword">初始密碼（至少 8 碼）*</label><input id="uNewPassword" type="password" placeholder="至少 8 個字元"></div>
-              <div class="field span-3 flex-end"><button class="btn btn-sm btn-primary" id="btnCreateUser" type="button">建立內網帳號</button></div>
-            </div>
             <datalist id="orgGroupDatalist"></datalist>
             <datalist id="orgTeamDatalist"></datalist>
 
@@ -462,10 +445,13 @@
                 </select>
                 <span class="text-xs muted mono" id="adminUserCountHint">共 0 人</span>
               </div>
-              <input class="search-input" id="adminUserSearch" type="search" aria-label="搜尋帳號或姓名" placeholder="搜尋帳號、姓名或組別…">
+              <div class="flex-row-sm">
+                <input class="search-input" id="adminUserSearch" type="search" aria-label="搜尋帳號或姓名" placeholder="搜尋帳號、姓名或組別…">
+                <button class="btn btn-sm btn-primary" id="btnOpenCreateUser" type="button">＋ 新增成員</button>
+              </div>
             </div>
 
-            <!-- Interactive Org Chart View (Default) -->
+            <!-- Interactive 4-Tier Org Chart View (Default) -->
             <div class="org-chart-wrap" id="orgChartWrap"></div>
 
             <!-- Flat Table View (Optional Toggle) -->
@@ -801,11 +787,12 @@
             <input id="euTeamName" type="text" list="orgTeamDatalist" maxlength="40" placeholder="例如：第1組">
           </div>
           <div class="field">
-            <label for="euRole">角色權限</label>
+            <label for="euRole">角色權限（組織層級）</label>
             <select id="euRole">
-              <option value="member">一般同仁</option>
-              <option value="leader">團隊主管</option>
-              <option value="admin">系統管理員</option>
+              <option value="member">Member（一般同仁）</option>
+              <option value="leader">Team Leader（組主管）</option>
+              <option value="group_leader">Group Leader（群組主管）</option>
+              <option value="admin">部門長（管理員）</option>
             </select>
           </div>
         </div>
@@ -824,6 +811,56 @@
       <div class="modal-foot">
         <button class="btn btn-sm" id="btnCancelEditUser" type="button">取消</button>
         <button class="btn btn-sm btn-primary" id="btnSaveEditUser" type="submit">儲存成員變更</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ==================== DIALOG 10: QUICK CREATE MEMBER / ORG NODE (ADMIN) ==================== -->
+  <dialog class="portal-dialog" id="createUserDialog" aria-labelledby="createUserTitle">
+    <div class="modal-head">
+      <span id="createUserTitle">新增部門成員</span>
+      <button class="btn btn-xs" id="btnCloseCreateUser" type="button">關閉</button>
+    </div>
+    <form id="createUserForm">
+      <div class="modal-body">
+        <div class="text-xs muted mb-10" id="createUserHint">填寫新成員資料後將立即顯示於組織圖對應位置。</div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="uNewUsername">登入帳號 *</label>
+            <input id="uNewUsername" type="text" maxlength="40" placeholder="例如：g1t6_01" required>
+          </div>
+          <div class="field">
+            <label for="uNewName">姓名 *</label>
+            <input id="uNewName" type="text" maxlength="60" placeholder="例如：林雅婷" required>
+          </div>
+          <div class="field">
+            <label for="uNewRole">組織層級（角色）</label>
+            <select id="uNewRole">
+              <option value="member">Member（一般同仁）</option>
+              <option value="leader">Team Leader（組主管）</option>
+              <option value="group_leader">Group Leader（群組主管）</option>
+              <option value="admin">部門長（管理員）</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="uNewGroup">所屬 Group（可自由輸入新 Group）</label>
+            <input id="uNewGroup" type="text" list="orgGroupDatalist" maxlength="40" placeholder="例如：技術group 1">
+          </div>
+          <div class="field">
+            <label for="uNewTeam">所屬組別 Team（可自由輸入新組別）</label>
+            <input id="uNewTeam" type="text" list="orgTeamDatalist" maxlength="40" placeholder="Group Leader 可留空；例如：第6組">
+          </div>
+          <div class="field">
+            <label for="uNewPassword">初始密碼（至少 8 碼）*</label>
+            <input id="uNewPassword" type="password" autocomplete="new-password" placeholder="至少 8 個字元" required>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-sm" id="btnCancelCreateUser" type="button">取消</button>
+        <button class="btn btn-sm btn-primary" id="btnCreateUser" type="submit">建立並加入組織圖</button>
       </div>
     </form>
   </dialog>

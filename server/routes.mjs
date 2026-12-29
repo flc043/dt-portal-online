@@ -148,11 +148,13 @@ function assertCsrf(req, ctx) {
   }
 }
 
-/** 驗證是否為管理員或團隊主管（403） */
+const VALID_ROLES = ['admin', 'group_leader', 'leader', 'member'];
+
+/** 驗證是否為部門長、Group Leader 或 Team Leader（403） */
 function assertManager(ctx) {
   assertAuthenticated(ctx);
-  if (ctx.user.role !== 'admin' && ctx.user.role !== 'leader') {
-    throw new HttpError(403, '權限不足：僅限管理員或團隊主管操作');
+  if (ctx.user.role !== 'admin' && ctx.user.role !== 'group_leader' && ctx.user.role !== 'leader') {
+    throw new HttpError(403, '權限不足：僅限部門長、Group Leader 或 Team Leader 操作');
   }
 }
 
@@ -175,7 +177,7 @@ function strField(val, { label, required = false, max = 200 } = {}) {
 /** 判斷某位同仁是否落在該作業的適用對象（target_group / target_team）範圍內 */
 function isUserInTaskScope(user, taskRow) {
   if (!user || !taskRow) return false;
-  // 主管指派的團隊作業（tracker_level = 'team'），派發主管本身是審核者，不需當作受派組員回報給自己
+  // 主管指派的團隊／群組作業（tracker_level = 'team'），派發主管本身是審核者，不需當作受派組員回報給自己
   if (taskRow.tracker_level === 'team' && taskRow.created_by && user.id === taskRow.created_by) {
     return false;
   }
@@ -189,13 +191,18 @@ function isUserInTaskScope(user, taskRow) {
 /**
  * 判斷 targetUser 是否為 manager 的「直屬底下人員」（用於審核防球員兼裁判與催繳權限）
  * - 絕不允許對自己操作（防球員兼裁判、防自己催繳自己）
- * - admin：底下為所有非 admin 人員（leader 與 member）
- * - leader：底下僅限自己所屬 Group／組別的 member（不可審核／催繳自己、同級 leader 或 admin）
+ * - admin（部門長）：底下為所有非 admin 人員（group_leader、leader、member）
+ * - group_leader（Group Leader）：底下為同 Group 的 leader 與 member
+ * - leader（Team Leader）：底下僅限同 Group 且同組別的 member
  */
 function isSubordinateOf(manager, targetUser) {
   if (!manager || !targetUser) return false;
   if (targetUser.id === manager.id) return false;
   if (manager.role === 'admin') return targetUser.role !== 'admin';
+  if (manager.role === 'group_leader') {
+    if (targetUser.role !== 'leader' && targetUser.role !== 'member') return false;
+    return targetUser.groupName === manager.groupName;
+  }
   if (manager.role !== 'leader') return false;
   if (targetUser.role !== 'member') return false;
   if (targetUser.groupName !== manager.groupName) return false;
@@ -368,7 +375,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const method = req.method.toUpperCase();
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.9.0' });
+    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.10.0' });
   }
 
   // Login (no prior session required)
@@ -570,7 +577,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
 
     // 僅通知有權看到此作業且屬於回報者上級的主管／管理員（絕不通知自己或同級）
     const activeManagers = db
-      .prepare("SELECT * FROM users WHERE active = 1 AND id != ? AND role IN ('admin', 'leader')")
+      .prepare("SELECT * FROM users WHERE active = 1 AND id != ? AND role IN ('admin', 'group_leader', 'leader')")
       .all(ctx.user.id)
       .map(sanitizeUserPublic);
     const reviewers = activeManagers.filter((m) => isSubordinateOf(m, ctx.user) && canUserViewTask(m, task));
@@ -611,12 +618,12 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     if (!targetUser) throw new HttpError(404, '找不到該成員');
     const pubTarget = sanitizeUserPublic(targetUser);
 
-    // 防止球員兼裁判：不可自行審核自己，且團隊主管僅可審核所屬組別的一般同仁
+    // 防止球員兼裁判：不可自行審核自己，且 Group Leader / Team Leader 僅可審核自己直屬底下人員
     if (targetUserId === ctx.user.id && ctx.user.role !== 'admin') {
-      throw new HttpError(403, '不可自行審核自己的作業（球員兼裁判），請由更高層級管理員審核');
+      throw new HttpError(403, '不可自行審核自己的作業（球員兼裁判），請由更高層級主管審核');
     }
-    if (ctx.user.role === 'leader' && !isSubordinateOf(ctx.user, pubTarget)) {
-      throw new HttpError(403, '團隊主管僅可審核所屬組別的一般同仁');
+    if (ctx.user.role !== 'admin' && !isSubordinateOf(ctx.user, pubTarget)) {
+      throw new HttpError(403, '權限不足：僅可審核自己直屬底下的成員');
     }
     if (!isUserInTaskScope(pubTarget, task)) {
       throw new HttpError(400, '該成員不在此作業的適用範圍內');
@@ -739,21 +746,23 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const taskType = body.taskType === 'once' ? 'once' : 'routine';
     const cycle = strField(body.cycle, { label: '週期', required: false, max: 30 }) || (taskType === 'once' ? '單次' : '每月');
     const trackerLevel =
-      ctx.user.role === 'leader'
+      ctx.user.role === 'leader' || ctx.user.role === 'group_leader'
         ? 'team'
         : ['dept', 'team', 'both'].includes(body.trackerLevel)
           ? body.trackerLevel
           : 'dept';
     const targetGroup =
-      ctx.user.role === 'leader'
+      ctx.user.role === 'leader' || ctx.user.role === 'group_leader'
         ? ctx.user.groupName
         : strField(body.targetGroup, { label: '適用 Group', required: false, max: 40 }) || 'all';
     const targetTeam =
       ctx.user.role === 'leader'
         ? ctx.user.teamName || 'all'
-        : targetGroup === 'all'
-          ? 'all'
-          : strField(body.targetTeam, { label: '適用組別', required: false, max: 40 }) || 'all';
+        : ctx.user.role === 'group_leader'
+          ? strField(body.targetTeam, { label: '適用組別', required: false, max: 40 }) || 'all'
+          : targetGroup === 'all'
+            ? 'all'
+            : strField(body.targetTeam, { label: '適用組別', required: false, max: 40 }) || 'all';
     const dueDate = strField(body.dueDate, { label: '截止時間', required: false, max: 30 });
     const rawLink = strField(body.linkUrl, { label: '作業連結', required: false, max: 500 });
     let linkUrl = '';
@@ -975,7 +984,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const groupName = strField(body.groupName, { label: 'Group', required: false, max: 40 }) || '未分組';
     const teamName = strField(body.teamName, { label: '組別', required: false, max: 40 });
     const email = strField(body.email, { label: 'Email', required: false, max: 120 });
-    const role = ['admin', 'leader', 'member'].includes(body.role) ? body.role : 'member';
+    const role = VALID_ROLES.includes(body.role) ? body.role : 'member';
     const password = String(body.password ?? '');
     const pwdErr = validatePasswordStrength(password);
     if (pwdErr) throw new HttpError(400, pwdErr);
@@ -999,7 +1008,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     if (!target) throw new HttpError(404, '找不到該帳號');
 
     const body = await readJsonBody(req);
-    const nextRole = ['admin', 'leader', 'member'].includes(body.role) ? body.role : target.role;
+    const nextRole = VALID_ROLES.includes(body.role) ? body.role : target.role;
     const nextActive = body.active !== undefined ? (body.active ? 1 : 0) : target.active;
 
     // Prevent removing the last active admin
