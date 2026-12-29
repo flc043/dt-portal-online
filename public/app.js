@@ -11,7 +11,8 @@
 (() => {
   'use strict';
 
-  const api = new globalThis.PortalApiClient();
+  const { PortalApiClient } = globalThis.DTPortalApi;
+  const api = new PortalApiClient();
   const { SCHEMA: SITE_TEXT_SCHEMA, SCHEMA_MAP: SITE_TEXT_MAP, DEFAULT_TEXT: DEFAULT_SITE_TEXT } = globalThis.DTPortalSiteText;
 
   const MIN_VIEW_SECONDS = 10;
@@ -1243,7 +1244,7 @@
     $('btnNotifMobile').addEventListener('click', renderNotifDialog);
     $('btnMarkAllRead').addEventListener('click', async () => {
       try {
-        state.boot = await api.markAllNotificationsRead();
+        state.boot = await api.markNotificationRead({ all: true });
         renderApp();
         renderNotifDialog();
       } catch (err) {
@@ -1819,7 +1820,7 @@
     state.pollTimer = setInterval(async () => {
       if (!state.boot) return;
       try {
-        const fresh = await api.getBootstrap();
+        const fresh = await api.bootstrap();
         if (fresh) {
           state.boot = fresh;
           renderApp();
@@ -1838,12 +1839,12 @@
     bindEvents();
     const mode = await api.detectMode();
     $('demoQuickBox').hidden = mode !== 'demo';
+    applySiteTexts(api.getPublicSettings());
 
     try {
-      const sess = await api.checkSession();
-      if (sess?.settings) applySiteTexts(sess.settings);
-      if (sess?.authenticated) {
-        state.boot = await api.getBootstrap();
+      const boot = await api.bootstrap();
+      if (boot && boot.user) {
+        state.boot = boot;
         $('loginView').hidden = true;
         $('appView').hidden = false;
         renderApp();

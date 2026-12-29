@@ -1103,12 +1103,25 @@ describe('dt-portal-online server & security suite', () => {
     }
   });
 
-  it('has clean JS syntax across all public modules', () => {
+  it('has clean JS syntax and valid api.js method bindings across all public modules', () => {
     const root = path.resolve(import.meta.dirname, '..');
     for (const rel of ['public/roster.js', 'public/site-text.js', 'public/api.js', 'public/app.js']) {
       const src = fs.readFileSync(path.join(root, rel), 'utf8');
       assert(!/\bvar\s+/.test(src), `${rel} uses legacy var`);
       assert(!/style\s*=\s*["']/.test(src), `${rel} emits inline style=`);
+    }
+    // Verify every api.<method>( call in public/app.js exists on DTPortalApi.PortalApiClient.prototype
+    const sandbox = { globalThis: {} };
+    sandbox.globalThis = sandbox;
+    for (const rel of ['public/roster.js', 'public/site-text.js', 'public/api.js']) {
+      vm.runInNewContext(fs.readFileSync(path.join(root, rel), 'utf8'), sandbox);
+    }
+    const proto = sandbox.DTPortalApi.PortalApiClient.prototype;
+    const appSrc = fs.readFileSync(path.join(root, 'public/app.js'), 'utf8');
+    const calledMethods = new Set([...appSrc.matchAll(/\bapi\.([a-zA-Z0-9_]+)\s*\(/g)].map((m) => m[1]));
+    assert(calledMethods.size >= 10, 'Expected api method calls in app.js');
+    for (const m of calledMethods) {
+      assert.equal(typeof proto[m], 'function', `app.js calls api.${m}() which does not exist on PortalApiClient`);
     }
   });
 });
