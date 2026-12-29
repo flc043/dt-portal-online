@@ -12,11 +12,11 @@
   <meta name="referrer" content="no-referrer" />
   <title>技術部作業平台</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=2.0.1" />
-  <script src="./roster.js?v=2.0.1" defer></script>
-  <script src="./site-text.js?v=2.0.1" defer></script>
-  <script src="./api.js?v=2.0.1" defer></script>
-  <script src="./app.js?v=2.0.1" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=2.0.2" />
+  <script src="./roster.js?v=2.0.2" defer></script>
+  <script src="./site-text.js?v=2.0.2" defer></script>
+  <script src="./api.js?v=2.0.2" defer></script>
+  <script src="./app.js?v=2.0.2" defer></script>
 </head>
 <body>
   <div id="toastStack" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
@@ -104,7 +104,7 @@
           <button type="button" class="jp-nav-item" data-tab="info" role="tab" aria-selected="false">
             <span data-site-text="tabNotices">公告與連結</span>
           </button>
-          <button type="button" class="jp-nav-item" data-tab="org" role="tab" aria-selected="false">
+          <button type="button" id="tabBtnOrg" class="jp-nav-item" data-tab="org" role="tab" aria-selected="false" hidden>
             <span data-site-text="tabOrg">部門組織圖</span>
           </button>
           <button type="button" id="tabBtnManage" class="jp-nav-item" data-tab="manage" role="tab" aria-selected="false" hidden>

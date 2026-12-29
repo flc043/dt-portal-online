@@ -1096,11 +1096,16 @@ describe('dt-portal-online server & security suite', () => {
     }
 
     // 9. UI files must not contain forbidden wording (GitHub Pages / 內網 / 外網 / INTRANET / 獨立認證)
+    //    and Org Chart tab must be hidden by default and restricted to web admins (permissionLevel 3)
     const root = path.resolve(import.meta.dirname, '..');
     for (const rel of ['public/index.html', 'public/site-text.js', 'public/app.js']) {
       const src = fs.readFileSync(path.join(root, rel), 'utf8');
       assert(!/GitHub Pages|內網|外網|INTRANET|獨立認證/.test(src), `${rel} contains removed wording`);
     }
+    const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
+    const appJs = fs.readFileSync(path.join(root, 'public/app.js'), 'utf8');
+    assert(indexHtml.includes('id="tabBtnOrg"') && /id="tabBtnOrg"[^>]*\bhidden\b/.test(indexHtml), 'Org Chart tab must be hidden by default');
+    assert(appJs.includes("$('tabBtnOrg').hidden = !webAdmin;"), 'Org Chart tab visibility must be restricted to web admins');
   });
 
   it('has clean JS syntax and valid api.js method bindings across all public modules', () => {

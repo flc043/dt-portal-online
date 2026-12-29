@@ -221,6 +221,7 @@
   function switchTab(tab) {
     const user = state.boot?.user;
     if (tab === 'manage' && !canCreateContent(user)) tab = 'my';
+    if (tab === 'org' && !isWebAdmin(user)) tab = 'my';
     state.activeTab = tab;
 
     document.querySelectorAll('.jp-nav-item[data-tab]').forEach((btn) => {
@@ -255,9 +256,10 @@
     const modeTag = boot.mode === 'demo' ? '展示模式' : '';
     $('footerMeta').textContent = `${settings.deptName || '技術部'} · v${settings.version || '2.0.0'}${modeTag ? ` · ${modeTag}` : ''}`;
 
-    // 依 3 級權限顯示／隱藏管理入口
+    // 依 3 級權限顯示／隱藏管理與組織圖入口（部門組織圖僅限權限 3 網頁管理員瀏覽與操作）
     const canManageContent = canCreateContent(user);
     const webAdmin = isWebAdmin(user);
+    $('tabBtnOrg').hidden = !webAdmin;
     $('tabBtnManage').hidden = !canManageContent;
     $('btnToggleTextEdit').hidden = !webAdmin;
     $('btnOpenSiteTextDialog').hidden = !webAdmin;
@@ -271,14 +273,20 @@
     $('notifBadgeMobile').hidden = unreadCount === 0;
     $('notifBadgeMobile').textContent = String(unreadCount);
 
-    if (state.activeTab === 'manage' && !canManageContent) {
+    if ((state.activeTab === 'manage' && !canManageContent) || (state.activeTab === 'org' && !webAdmin)) {
       switchTab('my');
     }
 
     renderMyTab();
     renderTeamTab();
     renderInfoTab();
-    renderOrgTab();
+    if (webAdmin) {
+      renderOrgTab();
+    } else {
+      $('orgGroupTabs').innerHTML = '';
+      $('orgChartWrap').innerHTML = '';
+      $('usersTableBody').innerHTML = '';
+    }
     if (canManageContent) renderManageTab();
 
     // 首次登入自動提醒
