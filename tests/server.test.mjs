@@ -399,22 +399,24 @@ describe('dt-portal-online server & security suite', () => {
       }
     }
 
-    // Verify scoped task t04 applies specifically to 技術group 2 第1組 (4 members)
-    const t04 = boot.json.tasks.find((t) => t.id === 't04');
+    // Verify scoped task t04 applies specifically to 技術group 2 第1組 subordinate members (3 members, excluding creator chang)
+    const lee = await loginAs('lee', 'Member@2026');
+    const t04 = lee.data.tasks.find((t) => t.id === 't04');
     assert.equal(t04.targetGroup, '技術group 2');
     assert.equal(t04.targetTeam, '第1組');
-    assert.equal(t04.applicableUserIds.length, 4);
+    assert.equal(t04.applicableUserIds.length, 3);
   });
 
-  it('enforces hierarchical task visibility, task linkUrl validation, and delete workflows', async () => {
+  it('enforces personal-relevance task visibility, task linkUrl validation, and delete workflows', async () => {
     const admin = await loginAs('makoto', 'Admin@2026');
     const wang = await loginAs('wang', 'Member@2026'); // 技術group 1 / 第1組 leader
     const lee = await loginAs('lee', 'Member@2026'); // 技術group 2 / 第1組 member
 
-    // Admin sees all tasks including t03 (g1t1) and t04 (g2t1)
+    // Every user (including admin) ONLY sees tasks related to themselves (created by them or in scope)
     const adminBoot = await req('/api/bootstrap', { cookie: admin.cookie });
-    assert(adminBoot.json.tasks.some((t) => t.id === 't03'));
-    assert(adminBoot.json.tasks.some((t) => t.id === 't04'));
+    assert(adminBoot.json.tasks.some((t) => t.id === 't01'));
+    assert(!adminBoot.json.tasks.some((t) => t.id === 't03'), 'Admin must not see unrelated leader team task t03');
+    assert(!adminBoot.json.tasks.some((t) => t.id === 't04'), 'Admin must not see unrelated leader team task t04');
 
     // Leader wang (技術group 1 第1組) sees t03, does NOT see t04 (技術group 2 第1組)
     const wangBoot = await req('/api/bootstrap', { cookie: wang.cookie });
@@ -558,8 +560,10 @@ describe('dt-portal-online server & security suite', () => {
     const chen = await loginAs('chen', 'Member@2026'); // 技術group 1 / 第1組 member
     const lee = await loginAs('lee', 'Member@2026'); // 技術group 2 / 第1組 member
 
-    // Seeded t03 submissions must only contain applicable 技術group 1 / 第1組 members
-    const t03 = admin.data.tasks.find((t) => t.id === 't03');
+    // Seeded t03 submissions must only contain applicable 技術group 1 / 第1組 subordinate members (excluding creator wang)
+    const t03 = wang.data.tasks.find((t) => t.id === 't03');
+    assert(t03, 'Leader wang should see own team task t03');
+    assert(!t03.applicableUserIds.includes('u_wang'), 'Team task creator wang must not be an assignee of own team task');
     for (const s of t03.submissions) {
       assert(t03.applicableUserIds.includes(s.userId), `Seeded submission user ${s.userId} is outside t03 scope`);
     }
@@ -590,16 +594,24 @@ describe('dt-portal-online server & security suite', () => {
     });
     assert.equal(crossDeptReview.res.status, 403);
 
-    // Admin cannot review a member outside the task's applicable scope
-    const outOfScopeReview = await req('/api/tasks/t03/review', {
+    // Admin cannot review a member outside an admin-created scoped task's applicable scope
+    const scopedTask = await req('/api/tasks', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { title: '僅限第一組確認', trackerLevel: 'dept', targetGroup: '技術group 1', targetTeam: '第1組' },
+    });
+    assert.equal(scopedTask.res.status, 201);
+    const outOfScopeReview = await req(`/api/tasks/${scopedTask.json.id}/review`, {
       method: 'POST',
       cookie: admin.cookie,
       csrf: admin.csrf,
       body: { userId: 'u_wu', action: 'confirm' },
     });
     assert.equal(outOfScopeReview.res.status, 400);
+    await req(`/api/tasks/${scopedTask.json.id}`, { method: 'DELETE', cookie: admin.cookie, csrf: admin.csrf });
 
-    // Leader wang chasing t03 only notifies unconfirmed 第1組 members (4 out of 5, since wang is confirmed)
+    // Leader wang chasing t03 only notifies unconfirmed 第1組 subordinate members (4 members, never wang himself)
     const validChase = await req('/api/tasks/t03/chase', {
       method: 'POST',
       cookie: wang.cookie,
@@ -773,6 +785,107 @@ describe('dt-portal-online server & security suite', () => {
     await client.login('makoto', 'Admin@2026');
     await assert.rejects(() => client.updateSettings({ deptName: '不該寫入', tabMy: '' }));
     assert.equal(client.getPublicSettings().deptName, '技術部');
+
+    // Demo mode v1.9.0: leader cannot self-approve, admin can update user via Org Chart API
+    await client.login('wang', 'Member@2026');
+    await client.submitTask('t01', '主管自行回報測試');
+    await assert.rejects(() => client.reviewSubmission('t01', 'u_wang', 'confirm'));
+
+    await client.login('makoto', 'Admin@2026');
+    const updatedUserBoot = await client.updateUser('u_lee', { displayName: '李俊傑（測試改名）', groupName: '技術group 2', teamName: '第1組', role: 'member', active: true });
+    assert.equal(updatedUserBoot.allUsers.find((u) => u.id === 'u_lee').displayName, '李俊傑（測試改名）');
+  });
+
+  it('enforces v1.9.0 rules: no leader self-review, auto-clear completed notifications, subordinate-only chase, intranet file paths, and detail-only task links', async () => {
+    const admin = await loginAs('makoto', 'Admin@2026');
+    const wang = await loginAs('wang', 'Member@2026'); // 技術group 1 / 第1組 leader
+    const lee = await loginAs('lee', 'Member@2026'); // 技術group 2 / 第1組 member
+
+    // 1. Leader submits dept task t01 and tries to self-approve -> MUST return 403 (no 球員兼裁判)
+    const wangSubmit = await req('/api/tasks/t01/submit', {
+      method: 'POST',
+      cookie: wang.cookie,
+      csrf: wang.csrf,
+      body: { note: '主管工時已確認' },
+    });
+    assert.equal(wangSubmit.res.status, 200);
+    const selfApprove = await req('/api/tasks/t01/review', {
+      method: 'POST',
+      cookie: wang.cookie,
+      csrf: wang.csrf,
+      body: { userId: 'u_wang', action: 'confirm' },
+    });
+    assert.equal(selfApprove.res.status, 403, 'Leader must not be allowed to self-approve');
+
+    // Admin CAN approve leader wang's submission, and review notification auto-clears
+    const adminApproveWang = await req('/api/tasks/t01/review', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { userId: 'u_wang', action: 'confirm' },
+    });
+    assert.equal(adminApproveWang.res.status, 200);
+    assert(
+      !adminApproveWang.json.bootstrap.notifications.some((n) => n.taskId === 't01' && n.type === 'review' && n.body.includes('王小明')),
+      'Review notification for 王小明 should auto-clear after admin reviews it'
+    );
+
+    // 4. Auto-clear personal notifications upon completing/submitting a task
+    // Create a fresh task assigned to all -> lee receives new_task notification -> lee submits -> new_task disappears!
+    const freshTask = await req('/api/tasks', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { title: '通知自動消除測試作業', trackerLevel: 'dept', targetGroup: 'all' },
+    });
+    assert.equal(freshTask.res.status, 201);
+    const tid = freshTask.json.id;
+    const leeBefore = await req('/api/bootstrap', { cookie: lee.cookie });
+    assert(leeBefore.json.notifications.some((n) => n.taskId === tid && n.type === 'new_task'));
+
+    // 5. Subordinate-only chase: leader wang chasing freshTask must NOT chase himself (wang is unconfirmed on freshTask)
+    const wangChase = await req(`/api/tasks/${tid}/chase`, {
+      method: 'POST',
+      cookie: wang.cookie,
+      csrf: wang.csrf,
+      body: {},
+    });
+    assert.equal(wangChase.res.status, 200);
+    assert.equal(wangChase.json.notifiedCount, 4, 'Leader wang should only chase his 4 subordinate members, never himself');
+    const wangAfterChase = await req('/api/bootstrap', { cookie: wang.cookie });
+    assert(!wangAfterChase.json.notifications.some((n) => n.taskId === tid && n.type === 'chase'), 'Leader must not receive self-chase notification');
+
+    // Lee submits freshTask -> lee's new_task notification automatically disappears
+    const leeSubmitFresh = await req(`/api/tasks/${tid}/submit`, {
+      method: 'POST',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { note: '已完成' },
+    });
+    assert.equal(leeSubmitFresh.res.status, 200);
+    assert(
+      !leeSubmitFresh.json.bootstrap.notifications.some((n) => n.taskId === tid && n.type === 'new_task'),
+      'Completed task notification must auto-clear from personal notifications'
+    );
+    await req(`/api/tasks/${tid}`, { method: 'DELETE', cookie: admin.cookie, csrf: admin.csrf });
+
+    // 3. Intranet UNC and Windows drive paths are accepted for file/folder links
+    const winLink = await req('/api/links', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { title: '測試磁碟機文件', type: 'xls', url: 'Z:\\技術部\\測試表單.xlsx' },
+    });
+    assert.equal(winLink.res.status, 201);
+    const createdWinLink = winLink.json.bootstrap.links.find((l) => l.title === '測試磁碟機文件');
+    assert.equal(createdWinLink.url, 'Z:\\技術部\\測試表單.xlsx');
+    await req(`/api/links/${createdWinLink.id}`, { method: 'DELETE', cookie: admin.cookie, csrf: admin.csrf });
+
+    // 7. Task list cards in public/app.js must not render direct external link button (detail-only link opening)
+    const root = path.resolve(import.meta.dirname, '..');
+    const appSrc = fs.readFileSync(path.join(root, 'public/app.js'), 'utf8');
+    assert(!appSrc.includes('>開啟連結 ↗</a>'), 'My Tasks card must not include direct link button');
+    assert(appSrc.includes('前往作業連結 ↗'), 'Task Detail modal must retain task link button');
   });
 
   it('has clean JS syntax across all public modules', () => {

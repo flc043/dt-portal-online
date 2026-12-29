@@ -408,30 +408,36 @@
                 </select>
               </div>
               <div class="field">
-                <label for="mLinkUrl">網址（僅允許安全協議或 #）</label>
-                <input id="mLinkUrl" type="text" placeholder="https://... 或 #">
+                <label for="mLinkUrl">網址或檔案路徑（網頁直接開啟；資料夾／檔案點擊僅複製連結）</label>
+                <input id="mLinkUrl" type="text" placeholder="https://... 或 \\server\share\... 或 Z:\...">
               </div>
               <button class="btn btn-sm btn-primary" id="btnSaveManageLink" type="button">新增連結</button>
             </div>
           </div>
         </div>
 
-        <!-- Admin-only User Accounts & Org Roster -->
+        <!-- Admin-only User Accounts & Interactive Org Chart -->
         <div class="section hidden" id="adminUsersSection">
           <div class="section-head">
             <div>
-              <div class="section-title">技術部組織名單與內網帳號管理（僅管理員）</div>
-              <div class="section-sub" id="orgRosterSummaryText">技術部共 6 個 Group、30 個組｜所有密碼皆採 scrypt 加鹽雜湊儲存</div>
+              <div class="section-title">技術部組織圖與部門成員管理（僅管理員）</div>
+              <div class="section-sub" id="orgRosterSummaryText">以階層組織圖呈現部門成員，點擊任一成員節點即可直接編輯姓名、所屬組別、角色或重設密碼</div>
+            </div>
+            <div class="flex-row-sm">
+              <div class="seg" role="group" aria-label="檢視模式切換">
+                <button class="seg-btn active" id="btnOrgViewChart" type="button">組織圖檢視</button>
+                <button class="seg-btn" id="btnOrgViewTable" type="button">表格檢視</button>
+              </div>
+              <button class="btn btn-xs" id="btnOrgExpandAll" type="button">全部展開</button>
+              <button class="btn btn-xs" id="btnOrgCollapseAll" type="button">全部收合</button>
             </div>
           </div>
           <div class="section-body">
-            <div class="org-grid mb-12" id="orgRosterGrid"></div>
-
             <div class="form-grid mb-12">
               <div class="field"><label for="uNewUsername">登入帳號 *</label><input id="uNewUsername" type="text" placeholder="例如：g1t1_15"></div>
               <div class="field"><label for="uNewName">姓名 *</label><input id="uNewName" type="text" placeholder="例如：林雅婷"></div>
-              <div class="field"><label for="uNewGroup">所屬 Group</label><input id="uNewGroup" type="text" placeholder="例如：技術group 1"></div>
-              <div class="field"><label for="uNewTeam">所屬組別</label><input id="uNewTeam" type="text" placeholder="例如：第1組"></div>
+              <div class="field"><label for="uNewGroup">所屬 Group</label><input id="uNewGroup" type="text" list="orgGroupDatalist" placeholder="例如：技術group 1"></div>
+              <div class="field"><label for="uNewTeam">所屬組別</label><input id="uNewTeam" type="text" list="orgTeamDatalist" placeholder="例如：第1組"></div>
               <div class="field">
                 <label for="uNewRole">角色權限</label>
                 <select id="uNewRole">
@@ -443,6 +449,8 @@
               <div class="field"><label for="uNewPassword">初始密碼（至少 8 碼）*</label><input id="uNewPassword" type="password" placeholder="至少 8 個字元"></div>
               <div class="field span-3 flex-end"><button class="btn btn-sm btn-primary" id="btnCreateUser" type="button">建立內網帳號</button></div>
             </div>
+            <datalist id="orgGroupDatalist"></datalist>
+            <datalist id="orgTeamDatalist"></datalist>
 
             <div class="toolbar mb-10">
               <div class="filter-group">
@@ -457,7 +465,11 @@
               <input class="search-input" id="adminUserSearch" type="search" aria-label="搜尋帳號或姓名" placeholder="搜尋帳號、姓名或組別…">
             </div>
 
-            <div class="table-wrap">
+            <!-- Interactive Org Chart View (Default) -->
+            <div class="org-chart-wrap" id="orgChartWrap"></div>
+
+            <!-- Flat Table View (Optional Toggle) -->
+            <div class="table-wrap hidden" id="adminUserTableWrap">
               <table>
                 <thead><tr><th>帳號</th><th>姓名</th><th>所屬 Group</th><th>組別</th><th>角色</th><th>狀態</th><th>操作</th></tr></thead>
                 <tbody id="adminUserTbody"></tbody>
@@ -731,8 +743,8 @@
             </select>
           </div>
           <div class="field">
-            <label for="eLinkUrl">網址（僅允許安全協議或 #）</label>
-            <input id="eLinkUrl" type="text" placeholder="https://... 或 #">
+            <label for="eLinkUrl">網址或檔案路徑（網頁直接開啟；資料夾／檔案僅複製連結）</label>
+            <input id="eLinkUrl" type="text" placeholder="https://... 或 \\server\share\... 或 Z:\...">
           </div>
         </div>
       </div>
@@ -762,6 +774,56 @@
         <button class="btn btn-sm" id="btnQuickTextReset" type="button">恢復此項預設</button>
         <button class="btn btn-sm" id="btnCancelQuickTextEdit" type="button">取消</button>
         <button class="btn btn-sm btn-primary" id="btnSaveQuickTextEdit" type="submit">套用並儲存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ==================== DIALOG 9: EDIT DEPARTMENT MEMBER (ADMIN ORG CHART) ==================== -->
+  <dialog class="portal-dialog" id="editUserDialog" aria-labelledby="editUserTitle">
+    <div class="modal-head">
+      <span id="editUserTitle">編輯部門成員資料</span>
+      <button class="btn btn-xs" id="btnCloseEditUser" type="button">關閉</button>
+    </div>
+    <form id="editUserForm">
+      <div class="modal-body">
+        <div class="text-xs muted mb-10 mono" id="editUserAccountHint">帳號：-</div>
+        <div class="field">
+          <label for="euDisplayName">姓名 *</label>
+          <input id="euDisplayName" type="text" maxlength="60" required>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="euGroupName">所屬 Group</label>
+            <input id="euGroupName" type="text" list="orgGroupDatalist" maxlength="40" placeholder="例如：技術group 1">
+          </div>
+          <div class="field">
+            <label for="euTeamName">所屬組別</label>
+            <input id="euTeamName" type="text" list="orgTeamDatalist" maxlength="40" placeholder="例如：第1組">
+          </div>
+          <div class="field">
+            <label for="euRole">角色權限</label>
+            <select id="euRole">
+              <option value="member">一般同仁</option>
+              <option value="leader">團隊主管</option>
+              <option value="admin">系統管理員</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="euActive">帳號狀態</label>
+          <select id="euActive">
+            <option value="1">啟用中</option>
+            <option value="0">已停用（禁止登入）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="euResetPassword">重設密碼（選填，留空則維持原密碼；至少 8 碼）</label>
+          <input id="euResetPassword" type="password" autocomplete="new-password" placeholder="留空代表不變更密碼">
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-sm" id="btnCancelEditUser" type="button">取消</button>
+        <button class="btn btn-sm btn-primary" id="btnSaveEditUser" type="submit">儲存成員變更</button>
       </div>
     </form>
   </dialog>

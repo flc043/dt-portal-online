@@ -1070,6 +1070,227 @@ dialog.portal-dialog::backdrop { background: var(--backdrop); }
   .modal-foot { flex-direction: column-reverse; }
   .modal-foot .btn { width: 100%; min-height: 40px; }
   .toast { left: 12px; right: 12px; bottom: 14px; text-align: center; }
+  .org-team-grid { grid-template-columns: 1fr; }
+}
+
+/* ==================== INTERACTIVE ORG CHART (ADMIN) ==================== */
+.org-chart-wrap {
+  padding: 12px 6px 4px;
+}
+
+.org-root-box {
+  border: 2px solid var(--accent);
+  background: var(--accent-wash);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.org-root-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.org-root-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--accent-dark);
+}
+
+.org-root-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--accent-border);
+}
+
+.org-trunk {
+  width: 2px;
+  height: 18px;
+  background: var(--accent-border);
+  margin: 0 auto;
+}
+
+.org-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 2px solid var(--accent-border);
+  padding-top: 14px;
+  position: relative;
+}
+
+.org-group-node {
+  border: 1px solid var(--rule);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--sheet);
+  overflow: hidden;
+}
+
+.org-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  background: var(--sheet-alt);
+  border-bottom: 1px solid var(--rule-light);
+  flex-wrap: wrap;
+}
+
+.org-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  cursor: pointer;
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 13.5px;
+  text-align: left;
+}
+
+.org-group-toggle:hover {
+  color: var(--accent);
+}
+
+.org-group-body {
+  padding: 12px;
+  background: var(--sheet);
+}
+
+.org-team-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+  gap: 10px;
+}
+
+.org-team-node {
+  border: 1px solid var(--rule-light);
+  border-top: 3px solid var(--tag-team-fg);
+  border-radius: var(--radius);
+  background: var(--sheet-toolbar);
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.org-team-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--rule-light);
+}
+
+.org-member-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.org-member-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--rule-light);
+  border-radius: var(--radius-sm);
+  background: var(--sheet);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.12s, background-color 0.12s;
+}
+
+.org-member-card:hover {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+
+.org-member-card.is-leader {
+  border-color: var(--tag-team-border);
+  background: var(--tag-team-bg);
+}
+
+.org-member-card.is-admin {
+  border-color: var(--tag-dept-border);
+  background: var(--tag-dept-bg);
+  width: auto;
+  min-width: 185px;
+}
+
+.org-member-card.is-inactive {
+  opacity: 0.6;
+  background: var(--stamp-slate-bg);
+}
+
+.org-member-card.is-inactive .org-member-name {
+  text-decoration: line-through;
+}
+
+.org-member-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.org-member-name {
+  font-weight: 700;
+  font-size: 12.5px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.org-member-sub {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.org-member-edit-hint {
+  font-size: 11px;
+  color: var(--accent);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+/* Copy-only file/folder link card */
+.link-card--copy {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  background: var(--sheet);
+  border: none;
+}
+
+.link-path-preview {
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-top: 3px;
+  word-break: break-all;
+}
+
+.sr-copy-helper {
+  position: fixed;
+  top: -9999px;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

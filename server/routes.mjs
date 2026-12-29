@@ -174,6 +174,11 @@ function strField(val, { label, required = false, max = 200 } = {}) {
 
 /** 判斷某位同仁是否落在該作業的適用對象（target_group / target_team）範圍內 */
 function isUserInTaskScope(user, taskRow) {
+  if (!user || !taskRow) return false;
+  // 主管指派的團隊作業（tracker_level = 'team'），派發主管本身是審核者，不需當作受派組員回報給自己
+  if (taskRow.tracker_level === 'team' && taskRow.created_by && user.id === taskRow.created_by) {
+    return false;
+  }
   const tGroup = taskRow.target_group || 'all';
   const tTeam = taskRow.target_team || 'all';
   const groupOk = tGroup === 'all' || user.groupName === tGroup;
@@ -181,36 +186,38 @@ function isUserInTaskScope(user, taskRow) {
   return groupOk && teamOk;
 }
 
-/** 判斷主管 manager 是否有權審核／催繳 targetUser（管理員可管全部，主管僅能管自己同組同仁） */
-function isUserManagedBy(manager, targetUser) {
+/**
+ * 判斷 targetUser 是否為 manager 的「直屬底下人員」（用於審核防球員兼裁判與催繳權限）
+ * - 絕不允許對自己操作（防球員兼裁判、防自己催繳自己）
+ * - admin：底下為所有非 admin 人員（leader 與 member）
+ * - leader：底下僅限自己所屬 Group／組別的 member（不可審核／催繳自己、同級 leader 或 admin）
+ */
+function isSubordinateOf(manager, targetUser) {
   if (!manager || !targetUser) return false;
-  if (manager.role === 'admin') return true;
+  if (targetUser.id === manager.id) return false;
+  if (manager.role === 'admin') return targetUser.role !== 'admin';
   if (manager.role !== 'leader') return false;
+  if (targetUser.role !== 'member') return false;
   if (targetUser.groupName !== manager.groupName) return false;
   if (manager.teamName && targetUser.teamName !== manager.teamName) return false;
   return true;
 }
 
 /**
- * 層級可見隔離核心規則（修改時請同步修改 public/api.js 的 canDemoUserViewTask）
- * - admin：可看所有作業
- * - leader：可看自己建立的作業＋適用自己層級／組別的作業（不可跨組偷看他組作業）
- * - member：僅可看適用自己層級／組別的作業
+ * 個人關聯可見隔離規則（修改時請同步修改 public/api.js 的 canDemoUserViewTask）
+ * - 每個人（包含管理員、主管與一般同仁）只會看到跟自己有關的作業：
+ *   1. 自己建立（派發）的作業（created_by === user.id）
+ *   2. 適用對象包含自己的作業（isUserInTaskScope）
  */
 function canUserViewTask(user, taskRow) {
   if (!user || !taskRow) return false;
-  if (user.role === 'admin') return true;
-  if (user.role === 'leader') {
-    if (taskRow.created_by === user.id) return true;
-    return isUserInTaskScope(user, taskRow);
-  }
-  // member: strictly only tasks assigned to their own scope
+  if (taskRow.created_by === user.id) return true;
   return isUserInTaskScope(user, taskRow);
 }
 
 /**
  * 打包目前登入者可見的全站快照（供登入成功、頁面刷新及每次寫入後立即刷新 UI 使用）
- * 會在此層自動過濾非所屬組別的作業、提交紀錄與瀏覽紀錄，確保前端不洩漏越權資料。
+ * 會在此層自動過濾非關聯作業、提交紀錄與瀏覽紀錄，並自動隱藏已完成作業的舊提醒通知。
  */
 function buildBootstrapPayload(db, ctx) {
   const settings = getPortalSettings(db);
@@ -227,7 +234,11 @@ function buildBootstrapPayload(db, ctx) {
   const subRows = db.prepare('SELECT * FROM submissions').all();
 
   const subsByTask = new Map();
+  const myDoneTaskIds = new Set();
   for (const s of subRows) {
+    if (s.user_id === ctx.user.id && (s.status === 'confirmed' || s.status === 'pending')) {
+      myDoneTaskIds.add(s.task_id);
+    }
     if (!visibleTaskIds.has(s.task_id)) continue;
     if (!subsByTask.has(s.task_id)) subsByTask.set(s.task_id, []);
     subsByTask.get(s.task_id).push({
@@ -266,9 +277,12 @@ function buildBootstrapPayload(db, ctx) {
     };
   });
 
+  // 自動過濾掉已完成／已回報作業的舊提醒通知（new_task / chase / rejected / reminder）
+  const actionableNotifTypes = new Set(['new_task', 'chase', 'rejected', 'reminder']);
   const notifications = db
     .prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY is_read ASC, created_at DESC LIMIT 60')
     .all(ctx.user.id)
+    .filter((n) => !(n.task_id && actionableNotifTypes.has(n.type) && myDoneTaskIds.has(n.task_id)))
     .map((n) => ({
       id: n.id,
       type: n.type,
@@ -354,7 +368,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const method = req.method.toUpperCase();
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.8.1' });
+    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.9.0' });
   }
 
   // Login (no prior session required)
@@ -549,18 +563,17 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
          last_viewed_at = excluded.last_viewed_at`
     ).run(taskId, ctx.user.id, now, now);
 
-    // Notify admins & only the submitter's own team leader
-    const reviewers = db
-      .prepare(
-        `SELECT id FROM users
-         WHERE active = 1
-           AND id != ?
-           AND (
-             role = 'admin'
-             OR (role = 'leader' AND group_name = ? AND (team_name = '' OR team_name = ?))
-           )`
-      )
-      .all(ctx.user.id, ctx.user.groupName, ctx.user.teamName || '');
+    // 個人通知自動消除：一旦回報完成，自動移除自己對此作業的新作業／催繳／退回／提醒通知
+    db.prepare(
+      "DELETE FROM notifications WHERE user_id = ? AND task_id = ? AND type IN ('new_task', 'chase', 'rejected', 'reminder')"
+    ).run(ctx.user.id, taskId);
+
+    // 僅通知有權看到此作業且屬於回報者上級的主管／管理員（絕不通知自己或同級）
+    const activeManagers = db
+      .prepare("SELECT * FROM users WHERE active = 1 AND id != ? AND role IN ('admin', 'leader')")
+      .all(ctx.user.id)
+      .map(sanitizeUserPublic);
+    const reviewers = activeManagers.filter((m) => isSubordinateOf(m, ctx.user) && canUserViewTask(m, task));
     const insNotif = db.prepare(
       'INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)'
     );
@@ -598,9 +611,12 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     if (!targetUser) throw new HttpError(404, '找不到該成員');
     const pubTarget = sanitizeUserPublic(targetUser);
 
-    // Leaders can only review their own group & team unless admin
-    if (!isUserManagedBy(ctx.user, pubTarget)) {
-      throw new HttpError(403, '團隊主管僅可審核所屬組別成員');
+    // 防止球員兼裁判：不可自行審核自己，且團隊主管僅可審核所屬組別的一般同仁
+    if (targetUserId === ctx.user.id && ctx.user.role !== 'admin') {
+      throw new HttpError(403, '不可自行審核自己的作業（球員兼裁判），請由更高層級管理員審核');
+    }
+    if (ctx.user.role === 'leader' && !isSubordinateOf(ctx.user, pubTarget)) {
+      throw new HttpError(403, '團隊主管僅可審核所屬組別的一般同仁');
     }
     if (!isUserInTaskScope(pubTarget, task)) {
       throw new HttpError(400, '該成員不在此作業的適用範圍內');
@@ -621,6 +637,10 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
            reviewed_by = excluded.reviewed_by,
            reviewed_at = excluded.reviewed_at`
       ).run(taskId, targetUserId, now, ctx.user.id, now);
+      // 核准完成時自動消除該同仁對此作業的未完成提醒通知
+      db.prepare(
+        "DELETE FROM notifications WHERE user_id = ? AND task_id = ? AND type IN ('new_task', 'chase', 'rejected', 'reminder')"
+      ).run(targetUserId, taskId);
       if (targetUserId !== ctx.user.id) {
         insNotif.run(newId('n'), targetUserId, 'confirmed', `作業已核准：${task.title}`, `${ctx.user.displayName} 已確認你的作業繳交。`, taskId, now);
       }
@@ -649,10 +669,20 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
       throw new HttpError(400, '不支援的審核動作');
     }
 
+    // 審核完畢後自動消除主管／管理員針對此筆回報的待審核通知（避免已審核完的通知一直留在鈴鐺裡）
+    db.prepare(
+      `DELETE FROM notifications
+       WHERE task_id = ? AND type = 'review'
+         AND (
+           body LIKE ?
+           OR NOT EXISTS (SELECT 1 FROM submissions WHERE task_id = ? AND status = 'pending')
+         )`
+    ).run(taskId, `%${pubTarget.displayName}%`, taskId);
+
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
 
-  // Send chase notifications to all unconfirmed applicable members
+  // Send chase notifications strictly to unconfirmed subordinates under the current manager
   const chaseMatch = /^\/api\/tasks\/([^/]+)\/chase$/.exec(pathname);
   if (method === 'POST' && chaseMatch) {
     assertManager(ctx);
@@ -665,23 +695,21 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
 
     const body = await readJsonBody(req);
     const customNote = strField(body.message, { label: '催繳說明', required: false, max: 300 });
-    const targetGroup = task.target_group || 'all';
-    const targetTeam = task.target_team || 'all';
-    const mgrTeam = ctx.user.teamName || '';
 
-    const candidates = db
+    const unconfirmedRows = db
       .prepare(
-        `SELECT u.id FROM users u
+        `SELECT u.* FROM users u
          WHERE u.active = 1
-           AND (? = 'all' OR u.group_name = ?)
-           AND (? = 'all' OR u.team_name = ?)
-           AND (? = 'admin' OR (u.group_name = ? AND (? = '' OR u.team_name = ?)))
            AND NOT EXISTS (
              SELECT 1 FROM submissions s
              WHERE s.task_id = ? AND s.user_id = u.id AND s.status = 'confirmed'
            )`
       )
-      .all(targetGroup, targetGroup, targetTeam, targetTeam, ctx.user.role, ctx.user.groupName, mgrTeam, mgrTeam, taskId);
+      .all(taskId)
+      .map(sanitizeUserPublic);
+
+    // 嚴格限定只能催繳「在此作業適用範圍內」且「屬於自己直屬底下的人」（絕不催繳自己、同級或上級）
+    const candidates = unconfirmedRows.filter((u) => isUserInTaskScope(u, task) && isSubordinateOf(ctx.user, u));
 
     const now = nowIsoMinute();
     const insNotif = db.prepare(
