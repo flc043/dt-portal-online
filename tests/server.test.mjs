@@ -64,6 +64,8 @@ describe('dt-portal-online server & security suite', () => {
     assert(!csp.includes('unsafe-inline'), 'CSP must not allow unsafe-inline');
     assert.equal(res.headers.get('x-frame-options'), 'DENY');
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('x-robots-tag'), 'noindex, nofollow, noarchive');
+    assert(text.includes('<meta name="robots" content="noindex, nofollow, noarchive">'), 'index.html missing noindex meta tag');
     assert(!/\sstyle\s*=/i.test(text), 'index.html contains inline style attribute');
     assert(!/\son[a-z]+\s*=/i.test(text), 'index.html contains inline event handler');
   });
