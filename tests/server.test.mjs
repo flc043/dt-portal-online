@@ -332,7 +332,7 @@ describe('dt-portal-online server & security suite', () => {
     const updatedTask = tEdit.json.bootstrap.tasks.find((t) => t.id === 't01');
     assert.equal(updatedTask.title, '每月工時表核對（已更新）');
     assert(updatedTask.updatedAt.length >= 16, 'Task updatedAt should be recorded');
-    assert.equal(updatedTask.updatedBy, 'Makoto（管理員）');
+    assert.equal(updatedTask.updatedBy, 'Makoto');
 
     const aEdit = await req('/api/announcements/a01', {
       method: 'PATCH',
@@ -344,7 +344,7 @@ describe('dt-portal-online server & security suite', () => {
     const updatedNotice = aEdit.json.bootstrap.announcements.find((a) => a.id === 'a01');
     assert.equal(updatedNotice.title, 'DT首頁啟用說明（修訂版）');
     assert(updatedNotice.updatedAt.length >= 16, 'Announcement updatedAt should be recorded');
-    assert.equal(updatedNotice.updatedBy, 'Makoto（管理員）');
+    assert.equal(updatedNotice.updatedBy, 'Makoto');
 
     const badLinkEdit = await req('/api/links/l01', {
       method: 'PATCH',
@@ -364,7 +364,7 @@ describe('dt-portal-online server & security suite', () => {
     const updatedLink = lOk.json.bootstrap.links.find((l) => l.id === 'l01');
     assert.equal(updatedLink.title, '部門共用檔案入口（新版）');
     assert(updatedLink.updatedAt.length >= 16, 'Link updatedAt should be recorded');
-    assert.equal(updatedLink.updatedBy, 'Makoto（管理員）');
+    assert.equal(updatedLink.updatedBy, 'Makoto');
   });
 
   it('seeds complete 技術部 roster with 6 groups, 5 teams each, totaling 120 members', async () => {
@@ -416,7 +416,7 @@ describe('dt-portal-online server & security suite', () => {
     // Every user (including admin) ONLY sees tasks related to themselves (created by them or in scope)
     const adminBoot = await req('/api/bootstrap', { cookie: admin.cookie });
     assert(adminBoot.json.tasks.some((t) => t.id === 't01'));
-    assert(!adminBoot.json.tasks.some((t) => t.id === 't03'), 'Admin must not see unrelated leader team task t03');
+    assert(adminBoot.json.tasks.some((t) => t.id === 't03'), 'Makoto is in 技術group 1 / 第1組 so t03 is relevant to him');
     assert(!adminBoot.json.tasks.some((t) => t.id === 't04'), 'Admin must not see unrelated leader team task t04');
 
     // Leader wang (技術group 1 第1組) sees t03, does NOT see t04 (技術group 2 第1組)
@@ -551,7 +551,7 @@ describe('dt-portal-online server & security suite', () => {
     });
     assert.equal(resetRes.res.status, 200);
     assert.equal(resetRes.json.bootstrap.settings.deptName, '技術部');
-    assert.equal(resetRes.json.bootstrap.settings.loginTitle, '技術部 線上作業追蹤');
+    assert.equal(resetRes.json.bootstrap.settings.loginTitle, '技術部作業平台');
   });
 
   it('enforces team-level isolation across chase, review, submit notifications, and hidden task views', async () => {
@@ -885,26 +885,85 @@ describe('dt-portal-online server & security suite', () => {
     // 7. Task list cards in public/app.js must not render direct external link button (detail-only link opening)
     const root = path.resolve(import.meta.dirname, '..');
     const appSrc = fs.readFileSync(path.join(root, 'public/app.js'), 'utf8');
+    const indexSrc = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
     assert(!appSrc.includes('>開啟連結 ↗</a>'), 'My Tasks card must not include direct link button');
-    assert(appSrc.includes('前往作業連結 ↗'), 'Task Detail modal must retain task link button');
+    assert(indexSrc.includes('前往作業連結 ↗'), 'Task Detail modal must retain task link button');
   });
 
-  it('supports v1.10.0 4-tier org hierarchy (group_leader RBAC, dynamic Group/Team creation, and legacy DB migration)', async () => {
+  it('supports v2.0.0 4-tier org hierarchy, decoupled 3-level permissions (1/2/3), clean UI wording, and legacy DB migration', async () => {
     const admin = await loginAs('makoto', 'Admin@2026');
     const g1gl = await loginAs('g1_gl', 'Member@2026');
     const wang = await loginAs('wang', 'Member@2026');
     const lee = await loginAs('lee', 'Member@2026');
 
-    // 1. Verify seeded 4-tier counts (1 admin + 6 group_leaders + 30 leaders + 83 members = 120)
+    // 1. Verify seeded 4-tier counts (1 dept_head + 6 group_leaders + 30 leaders + 83 members = 120)
+    //    and Makoto (permissionLevel 3) lives inside 技術group 1 / 第1組, separate from dept_head
     const boot = await req('/api/bootstrap', { cookie: admin.cookie });
     const seededMembers = boot.json.members.filter((m) => m.username !== 'lin_test');
     assert.equal(seededMembers.length, 120);
-    assert.equal(seededMembers.filter((u) => u.role === 'admin').length, 1);
+    assert.equal(seededMembers.filter((u) => u.role === 'dept_head').length, 1);
     assert.equal(seededMembers.filter((u) => u.role === 'group_leader').length, 6);
     assert.equal(seededMembers.filter((u) => u.role === 'leader').length, 30);
     assert.equal(seededMembers.filter((u) => u.role === 'member').length, 83);
+    assert.equal(seededMembers.filter((u) => u.permissionLevel === 3).length, 1);
+    const makoto = seededMembers.find((u) => u.username === 'makoto');
+    assert.equal(makoto.role, 'member');
+    assert.equal(makoto.permissionLevel, 3);
+    assert.equal(makoto.groupName, '技術group 1');
 
-    // 2. group_leader creates Group-wide task (forced to own group even if another group is requested)
+    // 2. Decoupled 3-level permission test: promote lee (member, Lv.1) -> Lv.2 (can create content, cannot manage web) -> Lv.3 (can manage web) -> back to Lv.1
+    const leeCreateDenied = await req('/api/announcements', {
+      method: 'POST',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { title: '權限1測試', content: '應被拒' },
+    });
+    assert.equal(leeCreateDenied.res.status, 403, 'Lv.1 member cannot create content');
+
+    const promoteLv2 = await req('/api/users/u_lee', {
+      method: 'PATCH',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { permissionLevel: 2 },
+    });
+    assert.equal(promoteLv2.res.status, 200);
+    const leeCreateOk = await req('/api/announcements', {
+      method: 'POST',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { title: '權限2公告測試', content: '可新增內容' },
+    });
+    assert.equal(leeCreateOk.res.status, 201, 'Lv.2 member CAN create content');
+    const createdAnnId = leeCreateOk.json.bootstrap.announcements.find((a) => a.title === '權限2公告測試')?.id;
+    const leeAdminDenied = await req('/api/settings', {
+      method: 'PATCH',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { deptName: '不可修改' },
+    });
+    assert.equal(leeAdminDenied.res.status, 403, 'Lv.2 member CANNOT manage website settings');
+
+    const promoteLv3 = await req('/api/users/u_lee', {
+      method: 'PATCH',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { permissionLevel: 3 },
+    });
+    assert.equal(promoteLv3.res.status, 200);
+    const leeDeleteOk = await req(`/api/announcements/${createdAnnId}`, {
+      method: 'DELETE',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+    });
+    assert.equal(leeDeleteOk.res.status, 200, 'Lv.3 member CAN manage/delete published content');
+    await req('/api/users/u_lee', {
+      method: 'PATCH',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { permissionLevel: 1 },
+    });
+
+    // 3. group_leader creates Group-wide task (forced to own group even if another group is requested)
     const glTask = await req('/api/tasks', {
       method: 'POST',
       cookie: g1gl.cookie,
@@ -916,7 +975,7 @@ describe('dt-portal-online server & security suite', () => {
     assert.equal(glTaskObj.targetGroup, '技術group 1', 'group_leader task must be locked to own Group');
     assert.equal(glTaskObj.targetTeam, 'all');
 
-    // 3. group_leader cannot self-review on dept task t01 (403)
+    // 4. group_leader cannot self-review on dept task t01 (403)
     const glSubmit = await req('/api/tasks/t01/submit', {
       method: 'POST',
       cookie: g1gl.cookie,
@@ -932,7 +991,7 @@ describe('dt-portal-online server & security suite', () => {
     });
     assert.equal(glSelfReview.res.status, 403, 'group_leader must not self-review');
 
-    // 4. group_leader CAN review leader (wang) in own Group, and CANNOT review lee in Group 2
+    // 5. group_leader CAN review leader (wang) in own Group, and CANNOT review lee in Group 2
     const wangSub = await req(`/api/tasks/${glTask.json.id}/submit`, {
       method: 'POST',
       cookie: wang.cookie,
@@ -956,7 +1015,7 @@ describe('dt-portal-online server & security suite', () => {
     });
     assert.equal(glReviewCross.res.status, 403, 'group_leader must not review another Group');
 
-    // 5. group_leader can chase subordinates in own Group (excluding self & already confirmed wang)
+    // 6. group_leader can chase subordinates in own Group
     const glChase = await req(`/api/tasks/${glTask.json.id}/chase`, {
       method: 'POST',
       cookie: g1gl.cookie,
@@ -967,7 +1026,7 @@ describe('dt-portal-online server & security suite', () => {
     assert(glChase.json.notifiedCount >= 10, 'group_leader should chase unconfirmed leaders & members in own Group');
     await req(`/api/tasks/${glTask.json.id}`, { method: 'DELETE', cookie: admin.cookie, csrf: admin.csrf });
 
-    // 6. Admin can dynamically create a new Group and a new Team inside the Org Chart
+    // 7. Admin can dynamically create a new Group and a new Team inside the Org Chart
     const addNewGroup = await req('/api/users', {
       method: 'POST',
       cookie: admin.cookie,
@@ -976,6 +1035,7 @@ describe('dt-portal-online server & security suite', () => {
         username: 'g7_gl_test',
         displayName: '新群組長',
         role: 'group_leader',
+        permissionLevel: 2,
         groupName: '技術group 7',
         teamName: '',
         password: 'NewUser@2026',
@@ -990,6 +1050,7 @@ describe('dt-portal-online server & security suite', () => {
         username: 'g7_t1_lead',
         displayName: '新組長',
         role: 'leader',
+        permissionLevel: 2,
         groupName: '技術group 7',
         teamName: '第1組',
         password: 'NewUser@2026',
@@ -999,7 +1060,7 @@ describe('dt-portal-online server & security suite', () => {
     assert(addNewTeam.json.bootstrap.members.some((u) => u.groupName === '技術group 7' && u.role === 'group_leader'));
     assert(addNewTeam.json.bootstrap.members.some((u) => u.groupName === '技術group 7' && u.teamName === '第1組' && u.role === 'leader'));
 
-    // 7. Legacy SQLite DB (CHECK without group_leader) auto-migrates cleanly on initDatabase
+    // 8. Legacy SQLite DB (v1.9 schema with admin/leader/member & no permission_level) auto-migrates cleanly
     const { DatabaseSync } = await import('node:sqlite');
     const legacyPath = path.join(os.tmpdir(), `dt-portal-legacy-${Date.now()}.sqlite`);
     try {
@@ -1026,15 +1087,19 @@ describe('dt-portal-online server & security suite', () => {
       legacy.close();
 
       const migrated = initDatabase(legacyPath);
-      migrated.prepare(
-        `INSERT INTO users (id, username, display_name, group_name, team_name, email, role, password_hash, created_at)
-         VALUES ('u_new_gl', 'new_gl', '升級群組長', '技術group 1', '', '', 'group_leader', 'salt:hash', '2026-12-29T00:00:00Z')`
-      ).run();
-      const row = migrated.prepare('SELECT role FROM users WHERE id = ?').get('u_new_gl');
-      assert.equal(row.role, 'group_leader');
+      const legacyRow = migrated.prepare('SELECT role, permission_level FROM users WHERE id = ?').get('u_legacy');
+      assert.equal(legacyRow.role, 'dept_head');
+      assert.equal(legacyRow.permission_level, 3);
       migrated.close();
     } finally {
       fs.rmSync(legacyPath, { force: true });
+    }
+
+    // 9. UI files must not contain forbidden wording (GitHub Pages / 內網 / 外網 / INTRANET / 獨立認證)
+    const root = path.resolve(import.meta.dirname, '..');
+    for (const rel of ['public/index.html', 'public/site-text.js', 'public/app.js']) {
+      const src = fs.readFileSync(path.join(root, rel), 'utf8');
+      assert(!/GitHub Pages|內網|外網|INTRANET|獨立認證/.test(src), `${rel} contains removed wording`);
     }
   });
 

@@ -148,21 +148,37 @@ function assertCsrf(req, ctx) {
   }
 }
 
-const VALID_ROLES = ['admin', 'group_leader', 'leader', 'member'];
+const VALID_ROLES = ['dept_head', 'group_leader', 'leader', 'member'];
 
-/** 驗證是否為部門長、Group Leader 或 Team Leader（403） */
+function normalizePermissionLevel(val, fallback = 1) {
+  const n = Number(val);
+  if (n === 1 || n === 2 || n === 3) return n;
+  return fallback;
+}
+
+/** 權限 3：可新增內容，也可以管理網頁 */
+function isWebAdmin(user) {
+  return Number(user?.permissionLevel ?? user?.permission_level ?? 1) >= 3;
+}
+
+/** 權限 2 以上：可新增內容（作業／公告／連結與審核直屬人員） */
+function canCreateContent(user) {
+  return Number(user?.permissionLevel ?? user?.permission_level ?? 1) >= 2;
+}
+
+/** 驗證是否具備「可新增內容」以上權限（權限 2 或 3，否則 403） */
 function assertManager(ctx) {
   assertAuthenticated(ctx);
-  if (ctx.user.role !== 'admin' && ctx.user.role !== 'group_leader' && ctx.user.role !== 'leader') {
-    throw new HttpError(403, '權限不足：僅限部門長、Group Leader 或 Team Leader 操作');
+  if (!canCreateContent(ctx.user)) {
+    throw new HttpError(403, '權限不足：目前帳號僅可瀏覽（權限 1），無法執行新增或審核操作');
   }
 }
 
-/** 驗證是否為系統管理員（403） */
+/** 驗證是否具備「可管理網頁」權限（權限 3，否則 403） */
 function assertAdmin(ctx) {
   assertAuthenticated(ctx);
-  if (ctx.user.role !== 'admin') {
-    throw new HttpError(403, '權限不足：僅限系統管理員操作');
+  if (!isWebAdmin(ctx.user)) {
+    throw new HttpError(403, '權限不足：僅限具備「管理網頁（權限 3）」的成員操作');
   }
 }
 
@@ -191,14 +207,16 @@ function isUserInTaskScope(user, taskRow) {
 /**
  * 判斷 targetUser 是否為 manager 的「直屬底下人員」（用於審核防球員兼裁判與催繳權限）
  * - 絕不允許對自己操作（防球員兼裁判、防自己催繳自己）
- * - admin（部門長）：底下為所有非 admin 人員（group_leader、leader、member）
+ * - 權限 3（網頁管理員）：可審核／催繳所有非權限 3 的人員
+ * - dept_head（部門長）：底下為所有非部門長人員（group_leader、leader、member）
  * - group_leader（Group Leader）：底下為同 Group 的 leader 與 member
  * - leader（Team Leader）：底下僅限同 Group 且同組別的 member
  */
 function isSubordinateOf(manager, targetUser) {
   if (!manager || !targetUser) return false;
   if (targetUser.id === manager.id) return false;
-  if (manager.role === 'admin') return targetUser.role !== 'admin';
+  if (isWebAdmin(manager)) return !isWebAdmin(targetUser);
+  if (manager.role === 'dept_head') return targetUser.role !== 'dept_head';
   if (manager.role === 'group_leader') {
     if (targetUser.role !== 'leader' && targetUser.role !== 'member') return false;
     return targetUser.groupName === manager.groupName;
@@ -360,7 +378,7 @@ function buildBootstrapPayload(db, ctx) {
     views,
   };
 
-  if (ctx.user.role === 'admin') {
+  if (isWebAdmin(ctx.user)) {
     payload.allUsers = db
       .prepare('SELECT * FROM users ORDER BY active DESC, group_name ASC, team_name ASC, role ASC, display_name ASC')
       .all()
@@ -375,7 +393,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const method = req.method.toUpperCase();
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: 'server', version: '1.10.0' });
+    return sendJson(res, 200, { ok: true, mode: 'server', version: '2.0.0' });
   }
 
   // Login (no prior session required)
@@ -575,9 +593,9 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
       "DELETE FROM notifications WHERE user_id = ? AND task_id = ? AND type IN ('new_task', 'chase', 'rejected', 'reminder')"
     ).run(ctx.user.id, taskId);
 
-    // 僅通知有權看到此作業且屬於回報者上級的主管／管理員（絕不通知自己或同級）
+    // 僅通知有權看到此作業且屬於回報者上級的主管／網頁管理員（絕不通知自己或同級）
     const activeManagers = db
-      .prepare("SELECT * FROM users WHERE active = 1 AND id != ? AND role IN ('admin', 'group_leader', 'leader')")
+      .prepare('SELECT * FROM users WHERE active = 1 AND id != ? AND permission_level >= 2')
       .all(ctx.user.id)
       .map(sanitizeUserPublic);
     const reviewers = activeManagers.filter((m) => isSubordinateOf(m, ctx.user) && canUserViewTask(m, task));
@@ -618,11 +636,11 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     if (!targetUser) throw new HttpError(404, '找不到該成員');
     const pubTarget = sanitizeUserPublic(targetUser);
 
-    // 防止球員兼裁判：不可自行審核自己，且 Group Leader / Team Leader 僅可審核自己直屬底下人員
-    if (targetUserId === ctx.user.id && ctx.user.role !== 'admin') {
+    // 防止球員兼裁判：不可自行審核自己，且非網頁管理員僅可審核自己直屬底下人員
+    if (targetUserId === ctx.user.id && !isWebAdmin(ctx.user)) {
       throw new HttpError(403, '不可自行審核自己的作業（球員兼裁判），請由更高層級主管審核');
     }
-    if (ctx.user.role !== 'admin' && !isSubordinateOf(ctx.user, pubTarget)) {
+    if (!isWebAdmin(ctx.user) && !isSubordinateOf(ctx.user, pubTarget)) {
       throw new HttpError(403, '權限不足：僅可審核自己直屬底下的成員');
     }
     if (!isUserInTaskScope(pubTarget, task)) {
@@ -745,24 +763,22 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const desc = strField(body.desc, { label: '作業說明', required: false, max: 500 });
     const taskType = body.taskType === 'once' ? 'once' : 'routine';
     const cycle = strField(body.cycle, { label: '週期', required: false, max: 30 }) || (taskType === 'once' ? '單次' : '每月');
-    const trackerLevel =
-      ctx.user.role === 'leader' || ctx.user.role === 'group_leader'
-        ? 'team'
-        : ['dept', 'team', 'both'].includes(body.trackerLevel)
-          ? body.trackerLevel
-          : 'dept';
-    const targetGroup =
-      ctx.user.role === 'leader' || ctx.user.role === 'group_leader'
-        ? ctx.user.groupName
-        : strField(body.targetGroup, { label: '適用 Group', required: false, max: 40 }) || 'all';
-    const targetTeam =
-      ctx.user.role === 'leader'
-        ? ctx.user.teamName || 'all'
-        : ctx.user.role === 'group_leader'
-          ? strField(body.targetTeam, { label: '適用組別', required: false, max: 40 }) || 'all'
-          : targetGroup === 'all'
-            ? 'all'
-            : strField(body.targetTeam, { label: '適用組別', required: false, max: 40 }) || 'all';
+    const canAssignDept = isWebAdmin(ctx.user) || ctx.user.role === 'dept_head';
+    const trackerLevel = !canAssignDept
+      ? 'team'
+      : ['dept', 'team', 'both'].includes(body.trackerLevel)
+        ? body.trackerLevel
+        : 'dept';
+    const targetGroup = !canAssignDept
+      ? ctx.user.groupName
+      : strField(body.targetGroup, { label: '適用 Group', required: false, max: 40 }) || 'all';
+    const targetTeam = canAssignDept
+      ? targetGroup === 'all'
+        ? 'all'
+        : strField(body.targetTeam, { label: '適用組別', required: false, max: 40 }) || 'all'
+      : ctx.user.role === 'group_leader'
+        ? strField(body.targetTeam, { label: '適用組別', required: false, max: 40 }) || 'all'
+        : ctx.user.teamName || 'all';
     const dueDate = strField(body.dueDate, { label: '截止時間', required: false, max: 30 });
     const rawLink = strField(body.linkUrl, { label: '作業連結', required: false, max: 500 });
     let linkUrl = '';
@@ -854,8 +870,8 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const taskId = decodeParam(taskIdMatch[1]);
     const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
     if (!existing) throw new HttpError(404, '找不到該作業項目');
-    if (ctx.user.role !== 'admin' && existing.created_by !== ctx.user.id) {
-      throw new HttpError(403, '權限不足：僅管理員或建立該作業的主管可刪除');
+    if (!isWebAdmin(ctx.user) && existing.created_by !== ctx.user.id) {
+      throw new HttpError(403, '權限不足：僅網頁管理員或建立該作業的主管可刪除');
     }
     db.prepare('DELETE FROM tasks WHERE id = ?').run(taskId);
     db.prepare("DELETE FROM item_views WHERE item_type = 'task' AND item_id = ?").run(taskId);
@@ -985,6 +1001,8 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const teamName = strField(body.teamName, { label: '組別', required: false, max: 40 });
     const email = strField(body.email, { label: 'Email', required: false, max: 120 });
     const role = VALID_ROLES.includes(body.role) ? body.role : 'member';
+    const defaultPerm = role === 'member' ? 1 : 2;
+    const permissionLevel = normalizePermissionLevel(body.permissionLevel, defaultPerm);
     const password = String(body.password ?? '');
     const pwdErr = validatePasswordStrength(password);
     if (pwdErr) throw new HttpError(400, pwdErr);
@@ -993,9 +1011,9 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     if (dup) throw new HttpError(409, '此登入帳號已存在');
 
     db.prepare(
-      `INSERT INTO users (id, username, display_name, group_name, team_name, email, role, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 3, ?)`
-    ).run(newId('u'), username, displayName, groupName, teamName, email, role, hashPassword(password), nowIsoMinute());
+      `INSERT INTO users (id, username, display_name, group_name, team_name, email, role, permission_level, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 3, ?)`
+    ).run(newId('u'), username, displayName, groupName, teamName, email, role, permissionLevel, hashPassword(password), nowIsoMinute());
 
     return sendJson(res, 201, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
@@ -1009,15 +1027,18 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
 
     const body = await readJsonBody(req);
     const nextRole = VALID_ROLES.includes(body.role) ? body.role : target.role;
+    const nextPerm = body.permissionLevel !== undefined
+      ? normalizePermissionLevel(body.permissionLevel, Number(target.permission_level ?? 1))
+      : Number(target.permission_level ?? 1);
     const nextActive = body.active !== undefined ? (body.active ? 1 : 0) : target.active;
 
-    // Prevent removing the last active admin
-    if (target.role === 'admin' && (nextRole !== 'admin' || nextActive === 0)) {
+    // Prevent removing the last active web admin (permission_level === 3)
+    if (Number(target.permission_level ?? 1) >= 3 && (nextPerm < 3 || nextActive === 0)) {
       const otherAdmins = db
-        .prepare("SELECT COUNT(*) AS cnt FROM users WHERE role = 'admin' AND active = 1 AND id != ?")
+        .prepare('SELECT COUNT(*) AS cnt FROM users WHERE permission_level >= 3 AND active = 1 AND id != ?')
         .get(uid).cnt;
       if (otherAdmins < 1) {
-        throw new HttpError(400, '系統至少須保留 1 位啟用中的管理員');
+        throw new HttpError(400, '系統至少須保留 1 位啟用中的網頁管理員（權限 3）');
       }
     }
 
@@ -1030,11 +1051,12 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
       if (pwdErr) throw new HttpError(400, pwdErr);
     }
 
-    db.prepare('UPDATE users SET display_name = ?, group_name = ?, team_name = ?, role = ?, active = ? WHERE id = ?').run(
+    db.prepare('UPDATE users SET display_name = ?, group_name = ?, team_name = ?, role = ?, permission_level = ?, active = ? WHERE id = ?').run(
       displayName,
       groupName,
       teamName,
       nextRole,
+      nextPerm,
       nextActive,
       uid
     );
