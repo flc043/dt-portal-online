@@ -21,7 +21,7 @@
   const { SCHEMA: SITE_TEXT_SCHEMA, DEFAULT_TEXT: DEFAULT_SITE_TEXT } = globalThis.DTPortalSiteText;
 
   // 【可修改】離線體驗模式的 localStorage 鍵名（變更資料結構時建議升版）
-  const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v2_0';
+  const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v2_1';
   const DEMO_SESSION_KEY = 'dt_portal_online_demo_uid_v1';
   // 當瀏覽器於 file:// 模式下限制 storage 讀寫時，自動退回記憶體暫存確保不報錯
   let memoryDemoDb = null;
@@ -77,7 +77,7 @@
     const users = generateTechDeptRoster().map((u) => ({
       ...u,
       permissionLevel: u.permissionLevel ?? 1,
-      demoPass: u.permissionLevel === 3 ? 'Admin@2026' : 'Member@2026',
+      demoPass: (u.permissionLevel ?? 1) >= 4 ? 'Admin@2026' : 'Member@2026',
       active: true,
       notifyPopup: true,
       notifyDesktop: true,
@@ -87,7 +87,7 @@
     return {
       settings: {
         ...DEFAULT_SITE_TEXT,
-        version: '2.0.0',
+        version: '2.1.0',
       },
       users,
       tasks: [
@@ -208,8 +208,9 @@
   const VALID_DEMO_ROLES = ['dept_head', 'group_leader', 'leader', 'member'];
   const normalizeDemoPerm = (val, fallback = 1) => {
     const n = Number(val);
-    return (n === 1 || n === 2 || n === 3) ? n : fallback;
+    return (n === 1 || n === 2 || n === 3 || n === 4) ? n : fallback;
   };
+  const isDemoSuperAdmin = (u) => Boolean(u && Number(u.permissionLevel ?? 1) >= 4);
   const isDemoWebAdmin = (u) => Boolean(u && Number(u.permissionLevel ?? 1) >= 3);
   const isDemoManager = (u) => Boolean(u && Number(u.permissionLevel ?? 1) >= 2);
 
@@ -267,7 +268,7 @@
       mode: 'demo',
       user: pubUser,
       csrfToken: 'demo',
-      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}), version: '2.0.0' },
+      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}), version: '2.1.0' },
       members: activeMembers,
       tasks,
       notifications: db.notifications.filter(
@@ -738,6 +739,9 @@
     if (db.users.some((u) => u.username === username)) throw new Error('此登入帳號已存在');
     const role = VALID_DEMO_ROLES.includes(payload.role) ? payload.role : 'member';
     const permissionLevel = normalizeDemoPerm(payload.permissionLevel, role === 'member' ? 1 : 2);
+    if (permissionLevel >= 4 && !isDemoSuperAdmin(me)) {
+      throw new Error('權限不足：僅最高權限（權限 4）可建立最高權限成員');
+    }
     db.users.push({
       id: uid('u'), username, displayName: payload.displayName, groupName: payload.groupName || '未分組',
       teamName: payload.teamName || '', email: '', role, permissionLevel, demoPass: payload.password, active: true,
@@ -751,7 +755,7 @@
     return this.updateUser(userId, { active });
   }
 
-  /** 管理員編輯成員資料（姓名、所屬 Group／組別、組織職位、3 級網頁權限、啟用狀態、選填重設密碼） */
+  /** 管理員編輯成員資料（姓名、所屬 Group／組別、組織職位、4 級網頁權限、啟用狀態、選填重設密碼） */
   async updateUser(userId, payload) {
     if (this.mode === 'server') {
       const res = await this.serverFetch(`/api/users/${encodeURIComponent(userId)}`, { method: 'PATCH', body: payload });
@@ -759,18 +763,22 @@
     }
     const db = loadDemoDb();
     const me = db.users.find((x) => x.id === getSessionUid() && x.active);
-    if (!isDemoWebAdmin(me)) throw new Error('權限不足：僅限網頁管理員（權限 3）操作');
+    if (!isDemoWebAdmin(me)) throw new Error('權限不足：僅限網頁管理員（權限 3 以上）操作');
     const u = db.users.find((x) => x.id === userId);
     if (!u) throw new Error('找不到該帳號');
 
+    const currentTargetPerm = Number(u.permissionLevel ?? 1);
     const nextRole = VALID_DEMO_ROLES.includes(payload.role) ? payload.role : u.role;
     const nextPerm = payload.permissionLevel !== undefined
-      ? normalizeDemoPerm(payload.permissionLevel, Number(u.permissionLevel ?? 1))
-      : Number(u.permissionLevel ?? 1);
+      ? normalizeDemoPerm(payload.permissionLevel, currentTargetPerm)
+      : currentTargetPerm;
     const nextActive = payload.active !== undefined ? Boolean(payload.active) : u.active;
-    if (Number(u.permissionLevel ?? 1) >= 3 && (nextPerm < 3 || !nextActive)) {
-      const otherAdmins = db.users.filter((x) => Number(x.permissionLevel ?? 1) >= 3 && x.active && x.id !== userId).length;
-      if (otherAdmins < 1) throw new Error('系統至少須保留 1 位啟用中的網頁管理員（權限 3）');
+    if ((currentTargetPerm >= 4 || nextPerm >= 4) && !isDemoSuperAdmin(me)) {
+      throw new Error('權限不足：僅最高權限（權限 4）可設定或變更最高權限成員');
+    }
+    if (currentTargetPerm >= 4 && (nextPerm < 4 || !nextActive)) {
+      const otherSupers = db.users.filter((x) => Number(x.permissionLevel ?? 1) >= 4 && x.active && x.id !== userId).length;
+      if (otherSupers < 1) throw new Error('系統至少須保留 1 位啟用中的最高權限成員（權限 4）');
     }
 
     if (payload.displayName !== undefined) {
@@ -848,7 +856,7 @@
     }
     const db = loadDemoDb();
     const me = db.users.find((u) => u.id === getSessionUid());
-    if (!isDemoWebAdmin(me)) throw new Error('權限不足：僅限網頁管理員（權限 3）編輯網站顯示文字');
+    if (!isDemoSuperAdmin(me)) throw new Error('權限不足：僅限最高權限（權限 4）編輯網站模板文字');
     if (!db.settings) db.settings = { ...DEFAULT_SITE_TEXT, version: '1.8.1' };
     if (payload && payload.reset === true) {
       db.settings = { ...DEFAULT_SITE_TEXT, version: db.settings.version || '1.8.1' };

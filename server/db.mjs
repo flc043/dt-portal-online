@@ -106,7 +106,7 @@ export function initDatabase(dbPath, { adminInitPassword = process.env.ADMIN_INI
       team_name TEXT NOT NULL DEFAULT '',
       email TEXT NOT NULL DEFAULT '',
       role TEXT NOT NULL CHECK (role IN ('dept_head', 'group_leader', 'leader', 'member')),
-      permission_level INTEGER NOT NULL DEFAULT 1 CHECK (permission_level IN (1, 2, 3)),
+      permission_level INTEGER NOT NULL DEFAULT 1 CHECK (permission_level IN (1, 2, 3, 4)),
       password_hash TEXT NOT NULL,
       active INTEGER NOT NULL DEFAULT 1,
       notify_popup INTEGER NOT NULL DEFAULT 1,
@@ -218,14 +218,14 @@ export function initDatabase(dbPath, { adminInitPassword = process.env.ADMIN_INI
  * 若未來新增欄位，請在此檢查 PRAGMA table_info 後用 ALTER TABLE 補上，確保舊 DB 升級不報錯。
  */
 function ensureSchemaColumns(db) {
-  // 舊版資料庫若 users.role 尚未支援 'dept_head' 或尚未有 permission_level 欄位，自動無痛重建遷移
+  // 舊版資料庫若 users.role 尚未支援 'dept_head' 或 permission_level 尚未支援 4 級權限，自動無痛重建遷移
   const usersSchema = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
-  if (usersSchema?.sql && (!usersSchema.sql.includes('dept_head') || !usersSchema.sql.includes('permission_level'))) {
+  if (usersSchema?.sql && (!usersSchema.sql.includes('dept_head') || !usersSchema.sql.includes('1, 2, 3, 4'))) {
     const existingCols = new Set(db.prepare('PRAGMA table_info(users)').all().map((c) => c.name));
     const hasPermCol = existingCols.has('permission_level');
     const permExpr = hasPermCol
-      ? 'permission_level'
-      : "CASE WHEN role = 'admin' THEN 3 WHEN role IN ('dept_head', 'group_leader', 'leader') THEN 2 ELSE 1 END";
+      ? 'CASE WHEN permission_level = 3 THEN 4 ELSE permission_level END'
+      : "CASE WHEN role = 'admin' THEN 4 WHEN role IN ('dept_head', 'group_leader', 'leader') THEN 2 ELSE 1 END";
 
     db.exec('PRAGMA foreign_keys = OFF;');
     db.exec('BEGIN;');
@@ -239,7 +239,7 @@ function ensureSchemaColumns(db) {
           team_name TEXT NOT NULL DEFAULT '',
           email TEXT NOT NULL DEFAULT '',
           role TEXT NOT NULL CHECK (role IN ('dept_head', 'group_leader', 'leader', 'member')),
-          permission_level INTEGER NOT NULL DEFAULT 1 CHECK (permission_level IN (1, 2, 3)),
+          permission_level INTEGER NOT NULL DEFAULT 1 CHECK (permission_level IN (1, 2, 3, 4)),
           password_hash TEXT NOT NULL,
           active INTEGER NOT NULL DEFAULT 1,
           notify_popup INTEGER NOT NULL DEFAULT 1,
@@ -304,7 +304,7 @@ function seedInitialData(db, adminInitPassword) {
     insertSetting.run('deptName', DEPT_NAME);
     insertSetting.run('subtitle', DEFAULT_SITE_TEXT.subtitle);
     insertSetting.run('updatedBy', DEFAULT_SITE_TEXT.updatedBy);
-    insertSetting.run('version', '2.0.0');
+    insertSetting.run('version', '2.1.0');
 
     const insertUser = db.prepare(`
       INSERT INTO users (id, username, display_name, group_name, team_name, email, role, permission_level, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
@@ -322,7 +322,7 @@ function seedInitialData(db, adminInitPassword) {
         u.email,
         u.role,
         u.permissionLevel ?? 1,
-        u.permissionLevel === 3 ? adminPwd : memberDefaultPwd,
+        (u.permissionLevel ?? 1) >= 4 ? adminPwd : memberDefaultPwd,
         now
       );
     }
@@ -422,7 +422,7 @@ function seedInitialData(db, adminInitPassword) {
 
 export function getPortalSettings(db) {
   const rows = db.prepare('SELECT key, value FROM settings').all();
-  const obj = { ...DEFAULT_SITE_TEXT, version: '2.0.0' };
+  const obj = { ...DEFAULT_SITE_TEXT, version: '2.1.0' };
   for (const r of rows) obj[r.key] = r.value;
   return obj;
 }

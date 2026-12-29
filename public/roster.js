@@ -68,7 +68,7 @@
   const PINNED_SLOTS = {
     '1-1-1': { id: 'u_wang', username: 'wang', displayName: '王小明', role: 'leader', permissionLevel: 2 },
     '1-1-2': { id: 'u_chen', username: 'chen', displayName: '陳大華', role: 'member', permissionLevel: 1 },
-    '1-1-3': { id: 'u_admin', username: 'makoto', displayName: 'Makoto', role: 'member', permissionLevel: 3 },
+    '1-1-3': { id: 'u_admin', username: 'makoto', displayName: 'Makoto', role: 'member', permissionLevel: 4 },
     '1-2-2': { id: 'u_wu', username: 'wu', displayName: '吳佩珊', role: 'member', permissionLevel: 1 },
     '2-1-1': { id: 'u_chang', username: 'chang', displayName: '張志豪', role: 'leader', permissionLevel: 2 },
     '2-1-2': { id: 'u_lee', username: 'lee', displayName: '李俊傑', role: 'member', permissionLevel: 1 },
