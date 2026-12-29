@@ -1,5 +1,17 @@
-/* DT首頁 內網線上版 v1.2.0 — 嚴格 CSP 樣式表（完整 Design Tokens、行動端精修、無障礙強化） */
+/**
+ * DT首頁 內網線上版 — 嚴格 CSP 樣式表 (public/styles.css)
+ *
+ * 【這支檔案在做什麼】
+ * - 集中管理全站視覺 Design Tokens（色票、邊框、圓角、字體）與所有元件／彈窗／手機版響應式樣式。
+ * - 由於本系統啟用嚴格 CSP（禁止行內樣式屬性），所有視覺樣式與顯示狀態切換（例如 .hidden）都集中於此檔。
+ *
+ * 【如何修改外觀】
+ * 1. 更換主品牌色（按鈕、分頁底線、焦點外框）：直接修改下方 :root 的 --accent、--accent-dark、--accent-wash。
+ * 2. 調整全站字體大小或字型：修改下方 body 的 font-family 與 font-size。
+ * 3. 調整手機版斷點與排版：搜尋本檔最下方的 `@media (max-width: ...)` 區塊。
+ */
 :root {
+  /* === 背景與紙張層次 === */
   --paper: #efeeea;
   --sheet: #ffffff;
   --sheet-alt: #f7f6f2;
@@ -7,21 +19,31 @@
   --sheet-pinned: #fbfaf6;
   --sheet-overdue: #fffbfa;
   --sheet-soon: #fffdf8;
+
+  /* === 隔線與邊框 === */
   --rule: #cfd3d8;
   --rule-light: #e4e6e9;
   --rule-hover: #aeb5be;
   --rule-seg-hover: #9aa2ac;
+
+  /* === 文字階層 === */
   --ink: #1a1f24;
   --ink-hover: #2d353d;
   --ink-mid: #49525c;
   --ink-muted: #6c757f;
+
+  /* === 【可修改】主品牌色（預設深藍綠） === */
   --accent: #1f4e5f;
   --accent-dark: #163946;
   --accent-wash: #eef4f6;
   --accent-border: #c6d9df;
   --accent-tint-hover: rgba(31, 78, 95, 0.05);
+
+  /* === 頂部離線／體驗模式提示條配色 === */
   --demo-bar-bg: #4b3817;
   --demo-bar-fg: #fff8eb;
+
+  /* === 語意狀態色（逾期紅、急件／待審橘、已完成綠、中性灰） === */
   --stamp-red: #b42318;
   --stamp-red-bg: #fdf2f1;
   --stamp-red-border: #e6b8b3;
@@ -34,6 +56,8 @@
   --stamp-slate: #3a4a58;
   --stamp-slate-bg: #f1f3f5;
   --stamp-slate-border: #d0d5db;
+
+  /* === 層級標籤色（部門主管／團隊主管／部門＋團隊） === */
   --tag-dept-bg: #eef1f5;
   --tag-dept-fg: #243b53;
   --tag-dept-border: #c7d2df;
@@ -43,6 +67,8 @@
   --tag-both-bg: #f5eff7;
   --tag-both-fg: #5b2d6f;
   --tag-both-border: #dccae3;
+
+  /* === 其他共用變數（徽章底色、彈窗遮罩、圓角、等寬字體） === */
   --badge-neutral-bg: #e5e7ea;
   --backdrop: rgba(26, 31, 36, 0.55);
   --radius: 3px;
@@ -52,6 +78,7 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
+/* 【可修改】全站預設字體與基礎字級 */
 body {
   font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", "Segoe UI", sans-serif;
   background: var(--paper);

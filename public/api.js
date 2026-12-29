@@ -1,7 +1,17 @@
 /**
  * 雙模式資料層 (public/api.js)
- * - 內網伺服器模式：連線自架 Node.js + SQLite REST API（HttpOnly Cookie + CSRF）
- * - GitHub Pages 線上體驗模式：偵測無後端時自動啟用本機模擬，供線上操作與展示
+ *
+ * 【這支檔案在做什麼】
+ * - 封裝前端對資料的所有讀寫操作，並自動偵測執行環境切換兩種模式：
+ *   1. 內網伺服器模式（mode === 'server'）：呼叫 Node.js + SQLite REST API（HttpOnly Cookie + X-CSRF-Token）。
+ *   2. 離線／GitHub Pages 體驗模式（mode === 'demo'）：當使用 file:// 雙擊開啟或無後端時，
+ *      自動改用瀏覽器 localStorage（與記憶體備援）完整模擬所有後端功能與權限檢查。
+ *
+ * 【如何修改】
+ * - 若後端 server/routes.mjs 新增 API 或更改資料欄位，請在本檔 PortalApiClient 補上對應方法，
+ *   並同時實作「serverFetch 分支」與「下方 Demo 本機模擬分支」，確保三種開啟方式一致。
+ * - 若修改了預設體驗資料結構，請同步遞增下方 DEMO_STORAGE_KEY 版本尾碼，避免舊快取衝突。
+ * - 修改禁忌：嚴禁使用 import / export 或舊式宣告，且不要寫行內樣式屬性，以免破壞 file:// 與嚴格 CSP。
  */
 
 (() => {
@@ -10,11 +20,14 @@
   const { generateTechDeptRoster } = globalThis.DTPortalRoster;
   const { SCHEMA: SITE_TEXT_SCHEMA, DEFAULT_TEXT: DEFAULT_SITE_TEXT } = globalThis.DTPortalSiteText;
 
+  // 【可修改】離線體驗模式的 localStorage 鍵名（變更資料結構時建議升版）
   const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_8';
   const DEMO_SESSION_KEY = 'dt_portal_online_demo_uid_v1';
+  // 當瀏覽器於 file:// 模式下限制 storage 讀寫時，自動退回記憶體暫存確保不報錯
   let memoryDemoDb = null;
   let memorySessionUid = null;
 
+  /** 取得目前離線模式登入中的使用者 ID */
   const getSessionUid = () => {
     try {
       return sessionStorage.getItem(DEMO_SESSION_KEY) || memorySessionUid;
@@ -22,6 +35,7 @@
       return memorySessionUid;
     }
   };
+  /** 寫入或清除目前離線模式登入中的使用者 ID */
   const setSessionUid = (uidVal) => {
     memorySessionUid = uidVal;
     try {
@@ -41,6 +55,7 @@
     const d = new Date();
     return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
   };
+  /** 網址協議白名單過濾（與後端 server/db.mjs 保持一致，封鎖 javascript: / data: 等危險連結） */
   const sanitizeUrl = (url) => {
     const cleaned = String(url ?? '').replace(/[\u0000-\u001f\u007f]+/g, '').trim();
     if (!cleaned || cleaned === '#') return '#';
@@ -52,6 +67,10 @@
 
   const uid = (p) => `${p}_${(globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2)).replace(/-/g, '').slice(0, 10)}`;
 
+  /**
+   * 建立離線／GitHub Pages 體驗模式的初始資料（對應後端 server/db.mjs 的 seedInitialData）
+   * 【可修改】若需調整初始範例作業、公告或連結，建議與 server/db.mjs 同步修改。
+   */
   function createDemoSeed() {
     const now = nowTimestamp();
     const users = generateTechDeptRoster().map((u) => ({
@@ -141,6 +160,7 @@
     };
   }
 
+  /** 載入離線資料庫（優先 localStorage，讀取失敗則退回 memoryDemoDb 或重建種子資料） */
   function loadDemoDb() {
     try {
       const raw = localStorage.getItem(DEMO_STORAGE_KEY);
@@ -158,6 +178,7 @@
     return seed;
   }
 
+  /** 儲存離線資料庫至記憶體與 localStorage */
   function saveDemoDb(db) {
     memoryDemoDb = db;
     try {
@@ -167,11 +188,13 @@
     }
   }
 
+  /** 移除離線使用者物件中的 demoPass 欄位，避免密碼外流至前端畫面狀態 */
   function stripDemoUser(u) {
     const { demoPass, ...pub } = u;
     return pub;
   }
 
+  // 以下三個函式與後端 server/routes.mjs 的權限／可見隔離規則保持 100% 同步
   function isUserInDemoTaskScope(u, t) {
     const tGroup = t.targetGroup || 'all';
     const tTeam = t.targetTeam || 'all';
@@ -197,6 +220,7 @@
     return isUserInDemoTaskScope(u, t);
   }
 
+  /** 組裝離線模式的全站快照（結構與後端 buildBootstrapPayload 完全一致） */
   function buildDemoBootstrap(db, userId) {
     const rawUser = db.users.find((u) => u.id === userId && u.active);
     if (!rawUser) return null;
@@ -236,6 +260,9 @@
     return payload;
   }
 
+  /**
+   * 統一 API 客戶端：app.js 只需呼叫這個類別的方法，無須關心底層是伺服器模式還是離線模式
+   */
   class PortalApiClient {
     constructor() {
       this.mode = 'detecting'; // 'server' | 'demo'
@@ -243,6 +270,7 @@
       this.publicSettings = { ...DEFAULT_SITE_TEXT };
     }
 
+    /** 取得未登入前也能使用的公開網站顯示文字（供登入頁渲染用） */
     getPublicSettings() {
       if (this.mode === 'demo') {
         const db = loadDemoDb();
@@ -251,6 +279,7 @@
       return { ...DEFAULT_SITE_TEXT, ...(this.publicSettings || {}) };
     }
 
+    /** 自動偵測執行模式：file:// 直接進入 demo，否則探測 /api/health 決定 server 或 demo */
     async detectMode() {
       if (globalThis.location?.protocol === 'file:') {
         this.mode = 'demo';

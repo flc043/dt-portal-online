@@ -1,7 +1,16 @@
 /**
  * 全站可自訂顯示文字定義表 (public/site-text.js)
- * - 供前端（經典腳本 / file:// 相容）與 Node.js 後端（node:vm）共同讀取
- * - 定義每項可編輯文字的預設值、欄位說明、分類與字數上限
+ *
+ * 【這支檔案在做什麼】
+ * - 集中定義網站上所有允許管理員自訂的顯示文字（共 22 項，分 4 大類），
+ *   包含預設值（defaultValue）、表單標籤（label）、分類（group）、字數上限（max）與是否必填（required）。
+ * - 採經典 IIFE 掛載於 globalThis.DTPortalSiteText，供前端（file:// 與網頁）及後端（server/db.mjs）共同讀取。
+ *
+ * 【如何新增一個新的可自訂文字欄位】（只需 2 步，後端與表單都會自動生效！）
+ * 1. 在下方 SCHEMA 陣列新增一筆物件，例如：
+ *    { key: 'myNewBanner', group: '主要區塊標題與說明', label: '公告副標', defaultValue: '預設文字', max: 80 }
+ * 2. 在 public/index.html 對應的文字標籤上加上屬性 data-site-text="myNewBanner"。
+ *    → 完成後：後台表單、JSON 匯出／匯入、畫面點擊編輯模式、以及後端 PATCH /api/settings 白名單驗證都會自動支援！
  */
 
 (() => {

@@ -1,4 +1,16 @@
 <!DOCTYPE html>
+<!--
+  DT首頁 內網線上版主頁面 (public/index.html)
+
+  【這支檔案在做什麼】
+  - 定義全站畫面骨架：登入畫面（#loginView）、主介面（#appShell，含 5 個分頁）與 8 個原生 <dialog> 彈窗。
+  - 標籤上凡帶有 data-site-text="欄位鍵名" 的文字，都支援管理員透過「網站顯示文字設定」或「編輯文字模式」直接修改。
+
+  【如何修改】
+  1. 想改畫面文字：優先用管理員帳號登入後在畫面直接改，不需改程式碼；若要新增可自訂文字欄位，請在 public/site-text.js 註冊鍵名並於本檔對應標籤加上 data-site-text。
+  2. 腳本載入順序不可對調：roster.js → site-text.js → api.js → app.js（採 defer 經典腳本以支援直接雙擊 file:// 開啟）。
+  3. 嚴格 CSP 規範：本頁禁止任何 inline <script>、inline style 屬性或 onclick 事件屬性。
+-->
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8">
@@ -8,6 +20,7 @@
   <title>DT首頁 — 線上作業追蹤與個人通知系統</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="styles.css">
+  <!-- 經典 defer 腳本載入順序：名單 → 網站文字定義 → 雙模式 API → 主應用邏輯 -->
   <script src="roster.js" defer></script>
   <script src="site-text.js" defer></script>
   <script src="api.js" defer></script>

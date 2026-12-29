@@ -1,46 +1,70 @@
 /**
  * DT首頁 內網線上版前端應用邏輯 (public/app.js)
- * 個人化作業追蹤、自動跳出提醒視窗、Web Notification API 與 RBAC 審核管理。
+ *
+ * 【這支檔案在做什麼】
+ * - 掌管全站前端狀態（state）、畫面渲染（5 大分頁與 8 個原生 <dialog> 彈窗）、
+ *   10 秒詳閱門檻、個人化自動跳出提醒、瀏覽器桌面通知、點擊瀏覽追蹤與管理員文字編輯器。
+ *
+ * 【檔案區塊導覽】（可用編輯器搜尋 `=====` 快速跳轉）
+ * 1. 全域狀態與工具函式（esc 防 XSS、日期解析、急件等級判斷、防連點 withBusyButton）
+ * 2. CUSTOMIZABLE SITE DISPLAY TEXT：管理員自訂網站文字（方案 1 表單＋方案 2 點擊即改）
+ * 3. PER-ITEM VIEW TRACKING HELPERS：逐項瀏覽紀錄、10 秒詳閱門檻與管理員內容編輯視窗
+ * 4. PERSONAL REMINDER ENGINE：到期／退回自動跳出提醒與 Web Notification 桌面通知
+ * 5. RENDERING：主畫面與五大分頁（我的作業、團隊總覽、公告、常用連結、審核與管理）渲染
+ * 6. AUTH LIFECYCLE：登入／登出切換、背景 5 分鐘輪詢與登出狀態重置
+ * 7. EVENT WIRING / VIEW TRACKING / SITE TEXT EVENTS：所有按鈕與表單事件委派綁定
+ * 8. STARTUP：開機偵測執行模式（內網伺服器／線上體驗／離線雙擊）並嘗試還原登入狀態
+ *
+ * 【常見需求怎麼改】
+ * - 調整詳閱幾秒後才能回報繳交：改下方 MIN_VIEW_SECONDS（預設 10 秒）。
+ * - 調整背景自動同步頻率：搜尋 `5 * 60 * 1000`（預設每 5 分鐘）。
+ * - 調整「稍後提醒」延後分鐘數：搜尋 `30 * 60 * 1000`（預設 30 分鐘）。
+ * - 調整 24h 急件／72h 即將到期判斷門檻：改下方 getUrgency()。
+ * - 修改禁忌：本檔採嚴格 CSP＋經典 IIFE，嚴禁使用 import/export、舊式宣告或行內樣式屬性。
  */
 (() => {
   'use strict';
   const { PortalApiClient, sanitizeUrl, todayDate } = globalThis.DTPortalApi;
   const { SCHEMA: SITE_TEXT_SCHEMA, SCHEMA_MAP: SITE_TEXT_MAP, DEFAULT_TEXT: DEFAULT_SITE_TEXT } = globalThis.DTPortalSiteText;
 
+  // 統一透過 PortalApiClient 讀寫資料（自動適配內網 SQLite 或離線 Demo）
   const api = new PortalApiClient();
 
+// 全站前端單一狀態物件（登入後由 bootstrap 填入資料，登出時於 enterLoginView 重置）
 const state = {
-  bootstrap: null,
-  activeTab: 'my',
-  myStatusFilter: 'all',
-  myTypeFilter: 'all',
-  teamLevel: 'all',
-  teamGroup: 'all',
-  teamSubGroup: 'all',
-  teamSearch: '',
-  noticeSearch: '',
-  manageViewFilter: 'all',
-  adminUserGroup: 'all',
-  adminUserTeam: 'all',
-  adminUserSearch: '',
-  auditGroupFilter: 'all',
-  expandedTaskIds: new Set(),
-  expandedNoticeIds: new Set(),
-  submittingTaskId: null,
-  detailTaskId: null,
-  detailViewTimer: null,
-  taskViewSeconds: new Map(),
-  auditContext: null,
-  editingTarget: null,
-  textEditMode: false,
-  quickEditTextKey: null,
-  siteTextDirty: false,
-  pollTimer: null,
-  notifiedDesktopKeys: new Set(),
+  bootstrap: null,                // 後端或離線模式回傳的完整快照（user、tasks、members、settings...）
+  activeTab: 'my',                // 目前啟用中的分頁鍵值（my / team / notices / links / manage）
+  myStatusFilter: 'all',          // 「我的作業」狀態篩選
+  myTypeFilter: 'all',            // 「我的作業」類型篩選（routine / once）
+  teamLevel: 'all',               // 「部門／團隊總覽」層級篩選
+  teamGroup: 'all',               // 「部門／團隊總覽」Group 篩選
+  teamSubGroup: 'all',            // 「部門／團隊總覽」組別篩選
+  teamSearch: '',                 // 「部門／團隊總覽」關鍵字搜尋
+  noticeSearch: '',               // 「部門公告」關鍵字搜尋
+  manageViewFilter: 'all',        // 「審核與管理 → 瀏覽紀錄總覽」類型篩選
+  adminUserGroup: 'all',          // 「管理員帳號表」Group 篩選
+  adminUserTeam: 'all',           // 「管理員帳號表」組別篩選
+  adminUserSearch: '',            // 「管理員帳號表」關鍵字搜尋
+  auditGroupFilter: 'all',        // 「瀏覽紀錄明細彈窗」Group 篩選
+  expandedTaskIds: new Set(),     // 團隊總覽中已展開成員明細的作業 ID
+  expandedNoticeIds: new Set(),   // 公告欄中已展開閱讀全文的公告 ID
+  submittingTaskId: null,         // 目前正在回報繳交彈窗中的作業 ID
+  detailTaskId: null,             // 目前正在作業詳情彈窗中的作業 ID
+  detailViewTimer: null,          // 作業詳情 10 秒詳閱倒數計時器 handle
+  taskViewSeconds: new Map(),     // 紀錄每位使用者已停留詳閱各作業的累計秒數（key: "uid:taskId"）
+  auditContext: null,             // 瀏覽紀錄明細彈窗的當前目標資訊
+  editingTarget: null,            // 管理員編輯已發布內容彈窗的目標（{ itemType, itemId }）
+  textEditMode: false,            // 是否開啟方案 2「畫面點擊即改文字模式」
+  quickEditTextKey: null,         // 快捷文字編輯彈窗目前編輯中的欄位鍵名
+  siteTextDirty: false,           // 標記後台文字表單是否正在編輯中（避免 5 分鐘輪詢蓋掉未存輸入）
+  pollTimer: null,                // 背景定時同步資料的 setInterval handle
+  notifiedDesktopKeys: new Set(), // 本次開啟頁面已推送過桌面通知的去重鍵集合
 };
 
+// 【可修改】作業詳情頁必須停留詳閱滿幾秒，才解鎖「回報我已繳交」按鈕（設為 0 可停用倒數）
 const MIN_VIEW_SECONDS = 10;
 
+/** 當 Group 下拉選單切回「全部」時，自動重置並停用次層「組別」下拉選單 */
 const syncTeamSelectWithGroup = (groupSel, teamSel) => {
   if (!groupSel || !teamSel) return;
   const isAll = groupSel.value === 'all';
@@ -48,7 +72,9 @@ const syncTeamSelectWithGroup = (groupSel, teamSel) => {
   teamSel.disabled = isAll;
 };
 
+/** 組合人員所屬單位顯示文字（例：技術group 1 / 第1組） */
 const orgLabel = (u) => (u?.teamName ? `${u.groupName} / ${u.teamName}` : u?.groupName || '未分組');
+/** 組合任務適用對象顯示文字 */
 const scopeLabel = (t) =>
   !t || t.targetGroup === 'all'
     ? '全體技術部'
@@ -56,6 +82,7 @@ const scopeLabel = (t) =>
       ? `${t.targetGroup} / ${t.targetTeam}`
       : t.targetGroup;
 
+/** HTML 特殊字元跳脫工具（所有動態插入 innerHTML 的文字都必須經過此函式以防 XSS） */
 const esc = (s) =>
   String(s ?? '')
     .replace(/&/g, '&amp;')
@@ -64,6 +91,7 @@ const esc = (s) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
+/** 解析 "YYYY-MM-DD HH:mm" 或 "YYYY-MM-DDTHH:mm" 截止時間為本地 Date 物件 */
 const parseDue = (dueStr) => {
   if (!dueStr) return null;
   const cleaned = String(dueStr).trim().replace(/\//g, '-').replace(/\s+/, 'T');
@@ -87,12 +115,19 @@ const toDatetimeLocal = (val) => {
   return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}T${p(dt.getHours())}:${p(dt.getMinutes())}`;
 };
 
+/** 產生「已編輯於 YYYY-MM-DD HH:mm（編輯者）」標記 HTML */
 const editedBadge = (item) => {
   if (!item?.updatedAt) return '';
   const by = item.updatedBy ? `（${item.updatedBy}）` : '';
   return `<span class="edited-note" title="編輯者：${esc(item.updatedBy || '管理員')}">已編輯於 ${esc(item.updatedAt)}${esc(by)}</span>`;
 };
 
+/**
+ * 【可修改】計算作業緊急程度與排序權重（rank 越小越靠前）
+ * - diffHours < 0：已逾期（紅）
+ * - <= 24 小時：24h 急件（橘）
+ * - <= 72 小時：3 天內到期（青）
+ */
 const getUrgency = (dueDate, isCompleted) => {
   if (isCompleted) return { key: 'done', label: '已完成確認', cls: 'green', rank: 99, diffHours: 9999 };
   const dt = parseDue(dueDate);
@@ -108,6 +143,7 @@ const getUrgency = (dueDate, isCompleted) => {
   return { key: 'normal', label: `剩餘 ${Math.ceil(diffHours / 24)} 天`, cls: 'teal', rank: 4, diffHours };
 };
 
+/** 在畫面右下角顯示短暫操作回饋提示（2.8 秒後自動消失） */
 const showToast = (msg) => {
   const el = document.getElementById('toast');
   el.textContent = msg;
@@ -116,6 +152,7 @@ const showToast = (msg) => {
   showToast._t = setTimeout(() => el.classList.remove('show'), 2800);
 };
 
+/** 防連點輔助函式：非同步送出期間自動停用按鈕並切換文字，完成後自動還原 */
 async function withBusyButton(btn, busyLabel, fn) {
   if (!btn) return fn();
   if (btn.disabled) return;
@@ -137,12 +174,14 @@ const levelBadge = (lv) =>
 const typeBadge = (t) =>
   t.taskType === 'once' ? '<span class="tag tag-once">單次作業</span>' : `<span class="tag tag-routine">例行・${esc(t.cycle || '例行')}</span>`;
 
+/** 點擊原生 <dialog> 外部半透明遮罩時自動關閉彈窗 */
 const wireBackdrop = (dlg) => {
   dlg.addEventListener('click', (e) => {
     if (e.target === dlg) dlg.close();
   });
 };
 
+// 取得全站 8 個原生 <dialog> 彈窗參考並統一綁定點遮罩關閉
 const autoReminderDialog = document.getElementById('autoReminderDialog');
 const submitTaskDialog = document.getElementById('submitTaskDialog');
 const notifDialog = document.getElementById('notifDialog');
@@ -166,11 +205,13 @@ for (const d of allDialogs) {
 }
 
 /* ===== CUSTOMIZABLE SITE DISPLAY TEXT (PLAN 1 + PLAN 2) ===== */
+/** 合併系統預設文字與目前設定，確保任何缺漏欄位都有安全的預設值 */
 function getEffectiveSiteText(settings = null) {
   const src = settings || state.bootstrap?.settings || api.getPublicSettings() || {};
   return { ...DEFAULT_SITE_TEXT, ...src };
 }
 
+/** 將最新自訂文字套用到頁面上所有帶 data-site-text 屬性的元素 */
 function applySiteText(settings = null) {
   const txt = getEffectiveSiteText(settings);
   document.querySelectorAll('[data-site-text]').forEach((el) => {

@@ -1,5 +1,23 @@
 /**
- * REST API 路由與授權控管模組（嚴格 RBAC、輸入驗證、CSRF 防護、參數化查詢）
+ * REST API 路由與授權控管模組 (server/routes.mjs)
+ *
+ * 【這支檔案在做什麼】
+ * - 處理所有 /api/* 請求，落實 RBAC 角色權限控管（admin / leader / member）、
+ *   層級作業可見隔離、輸入長度／格式驗證、CSRF 保護與 SQLite 參數化查詢。
+ *
+ * 【API 路由總覽】
+ * - 公開端點（免登入）：GET /api/health、POST /api/auth/login、GET /api/auth/session
+ * - 個人端點（需登入）：GET /api/bootstrap、POST /api/auth/logout、PATCH /api/me/preferences、
+ *   POST /api/me/password、POST /api/notifications/read、POST /api/views、POST /api/tasks/:id/submit
+ * - 主管／管理員端點（assertManager）：POST /api/tasks、DELETE /api/tasks/:id、
+ *   POST /api/tasks/:id/review、POST /api/tasks/:id/chase、POST /api/announcements、POST /api/links
+ * - 系統管理員專屬（assertAdmin）：PATCH /api/tasks/:id、PATCH/DELETE /api/announcements/:id、
+ *   PATCH/DELETE /api/links/:id、POST/PATCH /api/users(/:id)、PATCH /api/settings
+ *
+ * 【如何新增或修改 API】
+ * 1. 所有寫入端點（POST / PATCH / DELETE）都會在下方統一先做「登入＋CSRF」驗證，不需重複寫。
+ * 2. 新增權限限制時，請善用 assertAdmin(ctx)、assertManager(ctx)、canUserViewTask()、isUserManagedBy()。
+ * 3. 修改後請同步更新前端離線模擬層 public/api.js，並在 tests/server.test.mjs 補上回歸測試。
  */
 import {
   SESSION_COOKIE_NAME,
@@ -23,8 +41,10 @@ import {
   todayDateStr,
 } from './db.mjs';
 
+// 單筆 JSON 請求上限（256 KB），防止超大封包耗盡伺服器記憶體
 const MAX_BODY_BYTES = 256 * 1024;
 
+/** 攜帶 HTTP 狀態碼的可控錯誤，會由 server/index.mjs 轉成標準 JSON 錯誤回應 */
 export class HttpError extends Error {
   constructor(status, message) {
     super(message);
@@ -32,6 +52,7 @@ export class HttpError extends Error {
   }
 }
 
+/** 回傳 JSON 並強制 Cache-Control: no-store，避免敏感資料被代理伺服器快取 */
 export function sendJson(res, status, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
@@ -42,6 +63,7 @@ export function sendJson(res, status, payload, extraHeaders = {}) {
   res.end(body);
 }
 
+/** 安全讀取並解析 JSON 請求主體（含大小上限檢查與物件型別驗證） */
 export async function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -88,6 +110,7 @@ function getClientIp(req) {
   return req.socket?.remoteAddress || 'unknown';
 }
 
+/** 依 Cookie 中的 dt_sid 查詢有效且未過期的 Session 與啟用中帳號；未登入則回傳 null */
 function getAuthContext(db, req) {
   const cookies = parseCookies(req.headers.cookie);
   const rawToken = cookies.get(SESSION_COOKIE_NAME);
@@ -112,10 +135,12 @@ function getAuthContext(db, req) {
   };
 }
 
+/** 驗證是否已登入（401） */
 function assertAuthenticated(ctx) {
   if (!ctx) throw new HttpError(401, '請先登入系統');
 }
 
+/** 驗證 X-CSRF-Token 標頭是否與當前 Session 一致（403，防跨站請求偽造） */
 function assertCsrf(req, ctx) {
   const headerToken = String(req.headers['x-csrf-token'] || '');
   if (!ctx || !headerToken || headerToken !== ctx.csrfToken) {
@@ -123,6 +148,7 @@ function assertCsrf(req, ctx) {
   }
 }
 
+/** 驗證是否為管理員或團隊主管（403） */
 function assertManager(ctx) {
   assertAuthenticated(ctx);
   if (ctx.user.role !== 'admin' && ctx.user.role !== 'leader') {
@@ -130,6 +156,7 @@ function assertManager(ctx) {
   }
 }
 
+/** 驗證是否為系統管理員（403） */
 function assertAdmin(ctx) {
   assertAuthenticated(ctx);
   if (ctx.user.role !== 'admin') {
@@ -137,6 +164,7 @@ function assertAdmin(ctx) {
   }
 }
 
+/** 通用字串欄位驗證器（去空白、必填檢查、字數上限檢查） */
 function strField(val, { label, required = false, max = 200 } = {}) {
   const s = String(val ?? '').trim();
   if (required && !s) throw new HttpError(400, `請填寫${label}`);
@@ -144,6 +172,7 @@ function strField(val, { label, required = false, max = 200 } = {}) {
   return s;
 }
 
+/** 判斷某位同仁是否落在該作業的適用對象（target_group / target_team）範圍內 */
 function isUserInTaskScope(user, taskRow) {
   const tGroup = taskRow.target_group || 'all';
   const tTeam = taskRow.target_team || 'all';
@@ -152,6 +181,7 @@ function isUserInTaskScope(user, taskRow) {
   return groupOk && teamOk;
 }
 
+/** 判斷主管 manager 是否有權審核／催繳 targetUser（管理員可管全部，主管僅能管自己同組同仁） */
 function isUserManagedBy(manager, targetUser) {
   if (!manager || !targetUser) return false;
   if (manager.role === 'admin') return true;
@@ -161,6 +191,12 @@ function isUserManagedBy(manager, targetUser) {
   return true;
 }
 
+/**
+ * 層級可見隔離核心規則（修改時請同步修改 public/api.js 的 canDemoUserViewTask）
+ * - admin：可看所有作業
+ * - leader：可看自己建立的作業＋適用自己層級／組別的作業（不可跨組偷看他組作業）
+ * - member：僅可看適用自己層級／組別的作業
+ */
 function canUserViewTask(user, taskRow) {
   if (!user || !taskRow) return false;
   if (user.role === 'admin') return true;
@@ -172,6 +208,10 @@ function canUserViewTask(user, taskRow) {
   return isUserInTaskScope(user, taskRow);
 }
 
+/**
+ * 打包目前登入者可見的全站快照（供登入成功、頁面刷新及每次寫入後立即刷新 UI 使用）
+ * 會在此層自動過濾非所屬組別的作業、提交紀錄與瀏覽紀錄，確保前端不洩漏越權資料。
+ */
 function buildBootstrapPayload(db, ctx) {
   const settings = getPortalSettings(db);
   const activeUsers = db

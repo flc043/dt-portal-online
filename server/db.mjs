@@ -1,5 +1,17 @@
 /**
- * SQLite 資料庫層（使用 Node.js 22 內建 node:sqlite，100% 參數化查詢，零外部相依）
+ * SQLite 資料庫層 (server/db.mjs)
+ * 使用 Node.js 22.5+ 內建 node:sqlite（100% 參數化查詢防 SQL Injection，零外部相依）
+ *
+ * 【這支檔案在做什麼】
+ * 1. 透過 node:vm 直接載入前端共用檔 public/roster.js（120 人名單）與 public/site-text.js（22 項可自訂文字）。
+ * 2. 建立所有資料表（settings、users、sessions、tasks、submissions、notifications、announcements、links、item_views）。
+ * 3. 自動執行舊版資料庫補欄遷移（ensureSchemaColumns），升級版本時不會遺失既有資料。
+ * 4. 當資料庫為空時自動寫入初始帳號、範例作業、公告與連結（seedInitialData）。
+ *
+ * 【如何修改】
+ * - 新增資料表欄位：請同時在 initDatabase() 的 CREATE TABLE 與 ensureSchemaColumns() 補上 ALTER TABLE，
+ *   並同步更新 server/routes.mjs 與前端離線模擬層 public/api.js。
+ * - 修改初始範例作業／公告／連結：直接編輯下方 seedInitialData() 的 seedTasks / insertNotice / insertLink。
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,6 +20,10 @@ import vm from 'node:vm';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword } from './auth.mjs';
 
+/**
+ * 在隔離沙盒執行前端 IIFE 腳本並取出掛載於 globalThis 的物件
+ * 這樣 public/roster.js 與 public/site-text.js 既可供 file:// 雙擊直接跑，又能被 Node.js 後端單一來源共用。
+ */
 function loadSharedScript(relPath, globalKey) {
   const fullPath = path.resolve(import.meta.dirname, relPath);
   const code = fs.readFileSync(fullPath, 'utf8');
@@ -21,24 +37,33 @@ const { DEPT_NAME, generateTechDeptRoster } = loadSharedScript('../public/roster
 const { SCHEMA: SITE_TEXT_SCHEMA, DEFAULT_TEXT: DEFAULT_SITE_TEXT } = loadSharedScript('../public/site-text.js', 'DTPortalSiteText');
 export { SITE_TEXT_SCHEMA, DEFAULT_SITE_TEXT };
 
+/** 數字補零為兩位數（例如 5 -> "05"） */
 export function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
+/** 產生 "YYYY-MM-DD HH:mm" 時間字串；offsetHours 可正負偏移小時數（供設定範例截止日用） */
 export function nowIsoMinute(offsetHours = 0) {
   const d = new Date(Date.now() + offsetHours * 36e5);
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 }
 
+/** 產生今日日期字串 "YYYY-MM-DD" */
 export function todayDateStr() {
   const d = new Date();
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
+/** 產生帶前綴的隨機主鍵（例如 "t_a1b2c3d4e5f6"） */
 export function newId(prefix) {
   return `${prefix}_${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
 }
 
+/**
+ * 網址協議白名單檢查（防 XSS 攻擊）
+ * 僅允許 http / https / mailto / file 或相對路徑與 "#"；封鎖 javascript:、data:、// 協議相對網址。
+ * 不合規時回傳 null，由呼叫端拒絕寫入（HTTP 400）。
+ */
 export function sanitizeUrl(url) {
   const cleaned = String(url ?? '')
     .replace(/[\u0000-\u001f\u007f]+/g, '')
@@ -53,12 +78,14 @@ export function sanitizeUrl(url) {
   return cleaned.includes(':') ? null : cleaned;
 }
 
+/** 初始化 SQLite 資料庫連線、建立資料表、補齊舊版欄位並寫入首次啟動種子資料 */
 export function initDatabase(dbPath, { adminInitPassword = process.env.ADMIN_INIT_PASSWORD || 'Admin@2026' } = {}) {
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true });
   }
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA foreign_keys = ON;');
+  // 實體檔案啟用 WAL 模式，大幅提升多人同時讀寫時的效能與穩定度
   if (dbPath !== ':memory:') {
     db.exec('PRAGMA journal_mode = WAL;');
   }
@@ -183,6 +210,10 @@ export function initDatabase(dbPath, { adminInitPassword = process.env.ADMIN_INI
   return db;
 }
 
+/**
+ * 舊版資料庫自動補欄遷移（向下相容）
+ * 若未來新增欄位，請在此檢查 PRAGMA table_info 後用 ALTER TABLE 補上，確保舊 DB 升級不報錯。
+ */
 function ensureSchemaColumns(db) {
   const userCols = new Set(db.prepare('PRAGMA table_info(users)').all().map((c) => c.name));
   if (!userCols.has('team_name')) {
@@ -206,6 +237,10 @@ function ensureSchemaColumns(db) {
   }
 }
 
+/**
+ * 首次啟動種子資料初始化（僅在 users 資料表為空時執行，全程包在 SQLite 交易內確保原子性）
+ * 【可修改】若想改變初次建置時的範例作業、公告或連結，可直接調整下方的 seedTasks / insertNotice / insertLink。
+ */
 function seedInitialData(db, adminInitPassword) {
   const existingCount = db.prepare('SELECT COUNT(*) AS cnt FROM users').get().cnt;
   if (existingCount > 0) return;

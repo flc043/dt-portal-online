@@ -1,17 +1,29 @@
 /**
  * 技術部完整組織架構與人員名單產生器 (public/roster.js)
- * - 部門：技術部
- * - 6 個 Group：技術group 1 ～ 技術group 6
- * - 每個 Group 底下各有 5 個組（第1組 ～ 第5組，共 30 個組）
- * - 每組約 3 ～ 5 人不等（各組首位為團隊主管 leader，其餘為一般同仁 member），全技術部共 119 名技術同仁＋1 名管理員 = 120 人
- * - 純 ES Module，同時供 Node.js 後端 SQLite 種子初始化與瀏覽器體驗模式共用
+ *
+ * 【這支檔案在做什麼】
+ * - 定義「技術部」的 6 個 Group（技術group 1 ～ 6）、每個 Group 底下 5 個組（第1組 ～ 第5組，共 30 組），
+ *   合計 119 名技術同仁＋1 名系統管理員 = 120 筆初始帳號。
+ * - 採經典 IIFE 掛載於 globalThis.DTPortalRoster，同時讓瀏覽器（含直接雙擊 index.html 的 file:// 模式）
+ *   與 Node.js 後端（server/db.mjs 透過 node:vm）共用同一份名單，避免前後端不同步。
+ *
+ * 【如何修改】
+ * 1. 修改部門／Group／組別名稱或人數：直接調整下方 DEPT_NAME、TECH_GROUPS、TEAMS_PER_GROUP、TEAM_SIZES。
+ *    （注意：TEAM_SIZES 每個陣列長度必須等於 TEAMS_PER_GROUP.length）
+ * 2. 改為公司真實名單：可將 PINNED_SLOTS 擴充，或改寫 generateTechDeptRoster() 直接回傳真實員工陣列。
+ * 3. 生效方式：
+ *    - 內網伺服器模式：此名單僅在「全新空資料庫首次啟動」時寫入；若已有 data/portal.sqlite，請用管理員後台新增／停用帳號，或刪除舊 DB 重新初始化。
+ *    - GitHub Pages / 離線模式：點畫面上方「重置體驗資料」即可載入新名單。
+ * 4. 修改禁忌：嚴禁在此檔使用 import / export 或舊式宣告，否則會破壞 file:// 直接雙擊開啟。
  */
 
 (() => {
   'use strict';
 
+  // 預設部門名稱（上線後也可由管理員於介面「網站顯示文字設定」直接修改）
   const DEPT_NAME = '技術部';
 
+  // 【可修改】所有 Group 名稱清單；若增減 Group，請同步增減下方 TEAM_SIZES 對應鍵值
   const TECH_GROUPS = [
     '技術group 1',
     '技術group 2',
@@ -21,9 +33,11 @@
     '技術group 6',
   ];
 
+  // 【可修改】每個 Group 底下的分組名稱
   const TEAMS_PER_GROUP = ['第1組', '第2組', '第3組', '第4組', '第5組'];
 
-  // 各 Group 底下 5 個組的實際編制人數（每組 3 ~ 5 人，共 119 名技術同仁 + 1 名管理員 = 120 人）
+  // 【可修改】各 Group 底下 5 個組的實際編制人數（各組第 1 位自動設為 leader 團隊主管，其餘為 member）
+  // 目前總計 119 名技術同仁 + 1 名管理員 = 120 人
   const TEAM_SIZES = {
     '技術group 1': [5, 4, 3, 4, 5],
     '技術group 2': [4, 5, 3, 4, 3],
@@ -33,6 +47,7 @@
     '技術group 6': [4, 3, 5, 3, 4],
   };
 
+  // 自動產生範例同仁姓名用的常見姓氏與名字池（確保不重複）
   const SURNAMES = [
     '陳', '林', '黃', '張', '李', '王', '吳', '劉', '蔡', '楊',
     '許', '鄭', '謝', '洪', '郭', '邱', '曾', '廖', '賴', '徐',
@@ -48,7 +63,8 @@
     '紹安', '致遠', '睿哲', '柏勳', '政宏', '文傑', '書豪', '立偉',
   ];
 
-  // 保留固定範例帳號於對應組別，確保體驗按鈕與自動化測試一致
+  // 【可修改】固定佔位帳號（格式為 "Group編號-組編號-人編號"）
+  // 保留這 5 個帳號以確保登入頁體驗按鈕、初始作業與 tests/server.test.mjs 自動化測試一致
   const PINNED_SLOTS = {
     '1-1-1': { id: 'u_wang', username: 'wang', displayName: '王小明', role: 'leader' },
     '1-1-2': { id: 'u_chen', username: 'chen', displayName: '陳大華', role: 'member' },
@@ -57,6 +73,10 @@
     '2-1-2': { id: 'u_lee', username: 'lee', displayName: '李俊傑', role: 'member' },
   };
 
+  /**
+   * 產生完整技術部 120 人帳號清單（包含第 1 筆系統管理員 makoto）
+   * @returns {Array<{id:string, username:string, displayName:string, groupName:string, teamName:string, email:string, role:'admin'|'leader'|'member'}>}
+   */
   function generateTechDeptRoster() {
     const users = [
       {
