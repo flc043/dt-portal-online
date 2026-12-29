@@ -28,6 +28,7 @@ dt-portal-online/
 ├── CLAUDE.md                   # Claude Code 入口導引（指向 AGENTS.md）
 ├── GEMINI.md                   # Gemini CLI / Code Assist 入口導引（指向 AGENTS.md）
 ├── README.md                   # 人類閱讀用啟動指南與功能總覽
+├── 公司內網筆電架站指南.md       # 筆電於公司內網架設伺服器給同事連線的完整教學（含防火牆、IP、備份與 FAQ）
 ├── CHANGELOG.md                # Keep a Changelog + SemVer 版本異動紀錄
 ├── package.json                # 專案中繼資料與腳本（零 dependencies）
 ├── index.html                  # 根目錄快速入口頁（自動導向 public/index.html，供 file:// 雙擊用）
