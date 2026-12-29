@@ -21,7 +21,7 @@
   const { SCHEMA: SITE_TEXT_SCHEMA, DEFAULT_TEXT: DEFAULT_SITE_TEXT } = globalThis.DTPortalSiteText;
 
   // 【可修改】離線體驗模式的 localStorage 鍵名（變更資料結構時建議升版）
-  const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_8';
+  const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_9';
   const DEMO_SESSION_KEY = 'dt_portal_online_demo_uid_v1';
   // 當瀏覽器於 file:// 模式下限制 storage 讀寫時，自動退回記憶體暫存確保不報錯
   let memoryDemoDb = null;
@@ -60,6 +60,7 @@
     const cleaned = String(url ?? '').replace(/[\u0000-\u001f\u007f]+/g, '').trim();
     if (!cleaned || cleaned === '#') return '#';
     if (cleaned.startsWith('//')) return null;
+    if (/^[a-zA-Z]:[\\/]/.test(cleaned)) return cleaned;
     const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(cleaned);
     if (m) return ['http', 'https', 'mailto', 'file'].includes(m[1].toLowerCase()) ? cleaned : null;
     return cleaned.includes(':') ? null : cleaned;
@@ -85,7 +86,7 @@
     return {
       settings: {
         ...DEFAULT_SITE_TEXT,
-        version: '1.8.1',
+        version: '1.9.0',
       },
       users,
       tasks: [
@@ -112,7 +113,6 @@
           id: 't03', title: '技術group 1 第1組每週工作週報', desc: '於內網週報區填寫本週進度與下週重點', taskType: 'routine', cycle: '每週',
           trackerLevel: 'team', targetGroup: '技術group 1', targetTeam: '第1組', dueDate: nowTimestamp(42), linkUrl: '', trackMissing: true, createdBy: 'u_wang', createdAt: now, updatedAt: '', updatedBy: '',
           submissions: [
-            { userId: 'u_wang', status: 'confirmed', note: '', rejectReason: '', submittedAt: now },
             { userId: 'u_chen', status: 'pending', note: '已上傳至週報夾', rejectReason: '', submittedAt: now },
           ],
         },
@@ -132,16 +132,17 @@
       notifications: [
         { id: 'n01', userId: 'u_lee', type: 'chase', title: '主管催繳提醒：年底資訊安全宣導測驗', body: '此項單次作業已超過截止時間，請盡速完成並於系統點選「回報已繳交」。', taskId: 't02', isRead: false, createdAt: now },
         { id: 'n02', userId: 'u_chang', type: 'rejected', title: '作業退回重交：年底資訊安全宣導測驗', body: '退回原因：截圖未包含個人工號，請重新確認並回報。', taskId: 't02', isRead: false, createdAt: now },
-        { id: 'n03', userId: 'u_admin', type: 'review', title: '待審核通知：2 筆同仁已回報繳交', body: '陳大華（每月工時表核對、技術group 1 第1組每週工作週報）已回報完成，等待審核。', taskId: 't01', isRead: false, createdAt: now },
+        { id: 'n03', userId: 'u_admin', type: 'review', title: '待審核通知：1 筆同仁已回報繳交', body: '陳大華（每月工時表核對）已回報完成，等待審核。', taskId: 't01', isRead: false, createdAt: now },
       ],
       announcements: [
         { id: 'a01', title: '技術部內網線上版啟用說明', content: '即日起請使用個人內網帳號登入，系統將自動追蹤個人待辦作業，並在到期前自動跳出通知提醒。', category: '重要', pinned: true, author: '技術部行政窗口', date: todayDate(), updatedAt: '', updatedBy: '' },
         { id: 'a02', title: '部門週會簡報格式更新', content: '自本週起統一使用新版週報公版，請各 Group 與各組於每週五前完成回報。', category: '例行', pinned: false, author: '部門主管', date: todayDate(), updatedAt: '', updatedBy: '' },
       ],
       links: [
-        { id: 'l01', title: '部門共用檔案入口', subtitle: '公司內網檔案伺服器', type: 'folder', url: '#', updatedAt: '', updatedBy: '' },
-        { id: 'l02', title: '週報簡報公版', subtitle: '最新部門公版範本', type: 'ppt', url: '#', updatedAt: '', updatedBy: '' },
-        { id: 'l03', title: '資安宣導教材與 SOP', subtitle: '內網知識庫文件', type: 'pdf', url: '#', updatedAt: '', updatedBy: '' },
+        { id: 'l01', title: '部門共用檔案入口', subtitle: '公司內網檔案伺服器（點此複製路徑）', type: 'folder', url: '\\\\intranet-nas\\技術部\\共用資料夾', updatedAt: '', updatedBy: '' },
+        { id: 'l02', title: '週報簡報公版', subtitle: '最新部門公版範本（點此複製路徑）', type: 'ppt', url: '\\\\intranet-nas\\技術部\\公版\\週報簡報公版.pptx', updatedAt: '', updatedBy: '' },
+        { id: 'l03', title: '資安宣導教材與 SOP', subtitle: '內網知識庫文件（點此複製路徑）', type: 'pdf', url: '\\\\intranet-nas\\技術部\\SOP\\資安宣導教材.pdf', updatedAt: '', updatedBy: '' },
+        { id: 'l04', title: '公司內網差勤與表單系統', subtitle: '網頁系統（點擊直接開啟）', type: 'web', url: 'https://intranet.example.local/hr', updatedAt: '', updatedBy: '' },
       ],
       views: [
         { itemType: 'task', itemId: 't01', userId: 'u_admin', firstViewedAt: now, lastViewedAt: now, viewCount: 2 },
@@ -196,15 +197,19 @@
 
   // 以下三個函式與後端 server/routes.mjs 的權限／可見隔離規則保持 100% 同步
   function isUserInDemoTaskScope(u, t) {
+    if (!u || !t) return false;
+    if (t.trackerLevel === 'team' && t.createdBy && u.id === t.createdBy) return false;
     const tGroup = t.targetGroup || 'all';
     const tTeam = t.targetTeam || 'all';
     return (tGroup === 'all' || u.groupName === tGroup) && (tTeam === 'all' || u.teamName === tTeam);
   }
 
-  function isDemoUserManagedBy(manager, targetUser) {
+  function isDemoSubordinateOf(manager, targetUser) {
     if (!manager || !targetUser) return false;
-    if (manager.role === 'admin') return true;
+    if (targetUser.id === manager.id) return false;
+    if (manager.role === 'admin') return targetUser.role !== 'admin';
     if (manager.role !== 'leader') return false;
+    if (targetUser.role !== 'member') return false;
     if (targetUser.groupName !== manager.groupName) return false;
     if (manager.teamName && targetUser.teamName !== manager.teamName) return false;
     return true;
@@ -212,11 +217,7 @@
 
   function canDemoUserViewTask(u, t) {
     if (!u || !t) return false;
-    if (u.role === 'admin') return true;
-    if (u.role === 'leader') {
-      if (t.createdBy === u.id) return true;
-      return isUserInDemoTaskScope(u, t);
-    }
+    if (t.createdBy === u.id) return true;
     return isUserInDemoTaskScope(u, t);
   }
 
@@ -227,6 +228,13 @@
     const pubUser = stripDemoUser(rawUser);
     const activeMembers = db.users.filter((u) => u.active).map(stripDemoUser);
     const activeIdSet = new Set(activeMembers.map((m) => m.id));
+    const myDoneTaskIds = new Set();
+    for (const t of db.tasks) {
+      const mySub = (t.submissions || []).find((s) => s.userId === rawUser.id);
+      if (mySub && (mySub.status === 'confirmed' || mySub.status === 'pending')) {
+        myDoneTaskIds.add(t.id);
+      }
+    }
     const tasks = db.tasks
       .filter((t) => canDemoUserViewTask(pubUser, t))
       .map((t) => {
@@ -240,14 +248,17 @@
         };
       });
     const visibleTaskIds = new Set(tasks.map((t) => t.id));
+    const actionableNotifTypes = new Set(['new_task', 'chase', 'rejected', 'reminder']);
     const payload = {
       mode: 'demo',
       user: pubUser,
       csrfToken: 'demo',
-      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}), version: '1.8.1' },
+      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}), version: '1.9.0' },
       members: activeMembers,
       tasks,
-      notifications: db.notifications.filter((n) => n.userId === rawUser.id),
+      notifications: db.notifications.filter(
+        (n) => n.userId === rawUser.id && !(n.taskId && actionableNotifTypes.has(n.type) && myDoneTaskIds.has(n.taskId))
+      ),
       announcements: db.announcements,
       links: db.links,
       views: (db.views || []).filter(
@@ -412,16 +423,17 @@
     const now = nowTimestamp();
     task.submissions = task.submissions.filter((s) => s.userId !== me.id);
     task.submissions.push({ userId: me.id, status: 'pending', note: String(note || '').trim(), rejectReason: '', submittedAt: now });
+    // 個人通知自動消除：回報完成即刪除自己對此作業的未完成提醒通知
+    const clearTypes = new Set(['new_task', 'chase', 'rejected', 'reminder']);
+    db.notifications = db.notifications.filter(
+      (n) => !(n.userId === me.id && n.taskId === taskId && clearTypes.has(n.type))
+    );
     if (!Array.isArray(db.views)) db.views = [];
     const existingView = db.views.find((v) => v.itemType === 'task' && v.itemId === taskId && v.userId === me.id);
     if (existingView) existingView.lastViewedAt = now;
     else db.views.unshift({ itemType: 'task', itemId: taskId, userId: me.id, firstViewedAt: now, lastViewedAt: now, viewCount: 1 });
     for (const r of db.users) {
-      if (
-        r.active &&
-        r.id !== me.id &&
-        (r.role === 'admin' || (r.role === 'leader' && r.groupName === me.groupName && (!r.teamName || r.teamName === me.teamName)))
-      ) {
+      if (r.active && isDemoSubordinateOf(r, me) && canDemoUserViewTask(r, task)) {
         db.notifications.unshift({
           id: uid('n'),
           userId: r.id,
@@ -452,19 +464,32 @@
     if (me.role !== 'admin' && me.role !== 'leader') throw new Error('權限不足：僅限管理員或團隊主管操作');
     if (!canDemoUserViewTask(me, task)) throw new Error('權限不足：無法審核非所屬層級或組別的作業');
     if (!targetUser) throw new Error('找不到該成員');
-    if (!isDemoUserManagedBy(me, targetUser)) throw new Error('團隊主管僅可審核所屬組別成員');
+    if (userId === me.id && me.role !== 'admin') {
+      throw new Error('不可自行審核自己的作業（球員兼裁判），請由更高層級管理員審核');
+    }
+    if (me.role === 'leader' && !isDemoSubordinateOf(me, targetUser)) {
+      throw new Error('團隊主管僅可審核所屬組別的一般同仁');
+    }
     if (!isUserInDemoTaskScope(targetUser, task)) throw new Error('該成員不在此作業的適用範圍內');
     const now = nowTimestamp();
     const prevSub = task.submissions.find((s) => s.userId === userId);
     const prevNote = prevSub?.note || '';
     task.submissions = task.submissions.filter((s) => s.userId !== userId);
+    const clearTypes = new Set(['new_task', 'chase', 'rejected', 'reminder']);
     if (action === 'confirm') {
       task.submissions.push({ userId, status: 'confirmed', note: prevNote, rejectReason: '', submittedAt: prevSub?.submittedAt || now });
+      db.notifications = db.notifications.filter(
+        (n) => !(n.userId === userId && n.taskId === taskId && clearTypes.has(n.type))
+      );
       if (userId !== me.id) db.notifications.unshift({ id: uid('n'), userId, type: 'confirmed', title: `作業已核准：${task.title}`, body: `${me.displayName} 已確認你的作業繳交。`, taskId, isRead: false, createdAt: now });
     } else if (action === 'reject') {
       task.submissions.push({ userId, status: 'rejected', note: prevNote, rejectReason: rejectReason || '請重新確認並補交', submittedAt: prevSub?.submittedAt || now });
       db.notifications.unshift({ id: uid('n'), userId, type: 'rejected', title: `作業退回重交：${task.title}`, body: `${me.displayName} 已退回此項作業${rejectReason ? `，原因：${rejectReason}` : ''}。`, taskId, isRead: false, createdAt: now });
     }
+    const hasPendingLeft = task.submissions.some((s) => s.status === 'pending');
+    db.notifications = db.notifications.filter(
+      (n) => !(n.taskId === taskId && n.type === 'review' && (!hasPendingLeft || String(n.body || '').includes(targetUser.displayName)))
+    );
     saveDemoDb(db);
     return buildDemoBootstrap(db, me.id);
   }
@@ -482,7 +507,7 @@
     if (!canDemoUserViewTask(me, task)) throw new Error('權限不足：無法催繳非所屬層級或組別的作業');
     const confirmedSet = new Set(task.submissions.filter((s) => s.status === 'confirmed').map((s) => s.userId));
     const targets = db.users.filter(
-      (u) => u.active && isUserInDemoTaskScope(u, task) && isDemoUserManagedBy(me, u) && !confirmedSet.has(u.id)
+      (u) => u.active && isUserInDemoTaskScope(u, task) && isDemoSubordinateOf(me, u) && !confirmedSet.has(u.id)
     );
     const now = nowTimestamp();
     for (const u of targets) {
@@ -700,19 +725,52 @@
   }
 
   async toggleUserActive(userId, active) {
+    return this.updateUser(userId, { active });
+  }
+
+  /** 管理員編輯成員資料（姓名、所屬 Group／組別、角色權限、啟用狀態、選填重設密碼） */
+  async updateUser(userId, payload) {
     if (this.mode === 'server') {
-      const res = await this.serverFetch(`/api/users/${encodeURIComponent(userId)}`, { method: 'PATCH', body: { active } });
+      const res = await this.serverFetch(`/api/users/${encodeURIComponent(userId)}`, { method: 'PATCH', body: payload });
       return res.bootstrap;
     }
     const db = loadDemoDb();
+    const me = db.users.find((x) => x.id === getSessionUid() && x.active);
+    if (!me || me.role !== 'admin') throw new Error('權限不足：僅限系統管理員操作');
     const u = db.users.find((x) => x.id === userId);
-    if (!u) throw new Error('找不到帳號');
-    if (u.role === 'admin' && !active && db.users.filter((x) => x.role === 'admin' && x.active && x.id !== userId).length < 1) {
-      throw new Error('系統至少須保留 1 位啟用中的管理員');
+    if (!u) throw new Error('找不到該帳號');
+
+    const nextRole = ['admin', 'leader', 'member'].includes(payload.role) ? payload.role : u.role;
+    const nextActive = payload.active !== undefined ? Boolean(payload.active) : u.active;
+    if (u.role === 'admin' && (nextRole !== 'admin' || !nextActive)) {
+      const otherAdmins = db.users.filter((x) => x.role === 'admin' && x.active && x.id !== userId).length;
+      if (otherAdmins < 1) throw new Error('系統至少須保留 1 位啟用中的管理員');
     }
-    u.active = active;
+
+    if (payload.displayName !== undefined) {
+      const name = String(payload.displayName || '').trim();
+      if (!name) throw new Error('請填寫姓名');
+      if (name.length > 60) throw new Error('姓名長度不可超過 60 字');
+      u.displayName = name;
+    }
+    if (payload.groupName !== undefined) {
+      const grp = String(payload.groupName || '').trim() || '未分組';
+      if (grp.length > 40) throw new Error('Group 長度不可超過 40 字');
+      u.groupName = grp;
+    }
+    if (payload.teamName !== undefined) {
+      const tm = String(payload.teamName || '').trim();
+      if (tm.length > 40) throw new Error('組別長度不可超過 40 字');
+      u.teamName = tm;
+    }
+    if (payload.resetPassword) {
+      if (String(payload.resetPassword).length < 8) throw new Error('重設密碼長度至少需要 8 個字元');
+      u.demoPass = String(payload.resetPassword);
+    }
+    u.role = nextRole;
+    u.active = nextActive;
     saveDemoDb(db);
-    return buildDemoBootstrap(db, getSessionUid());
+    return buildDemoBootstrap(db, me.id);
   }
 
   async markNotificationRead({ notificationId = null, all = false }) {

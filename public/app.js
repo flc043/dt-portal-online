@@ -54,6 +54,9 @@ const state = {
   taskViewSeconds: new Map(),     // 紀錄每位使用者已停留詳閱各作業的累計秒數（key: "uid:taskId"）
   auditContext: null,             // 瀏覽紀錄明細彈窗的當前目標資訊
   editingTarget: null,            // 管理員編輯已發布內容彈窗的目標（{ itemType, itemId }）
+  orgViewMode: 'chart',           // 管理員組織名單檢視模式（'chart' 組織圖 | 'table' 表格）
+  expandedOrgGroups: new Set(['技術group 1']), // 組織圖中展開中的 Group 名稱集合
+  editingUserId: null,            // 管理員「編輯部門成員」彈窗目前編輯中的帳號 ID
   textEditMode: false,            // 是否開啟方案 2「畫面點擊即改文字模式」
   quickEditTextKey: null,         // 快捷文字編輯彈窗目前編輯中的欄位鍵名
   siteTextDirty: false,           // 標記後台文字表單是否正在編輯中（避免 5 分鐘輪詢蓋掉未存輸入）
@@ -63,6 +66,51 @@ const state = {
 
 // 【可修改】作業詳情頁必須停留詳閱滿幾秒，才解鎖「回報我已繳交」按鈕（設為 0 可停用倒數）
 const MIN_VIEW_SECONDS = 10;
+
+// 常用連結中「資料夾／檔案」類型（點擊僅複製路徑或連結，不另開分頁）
+const COPY_ONLY_LINK_TYPES = new Set(['folder', 'ppt', 'xls', 'doc', 'pdf']);
+
+/**
+ * 判斷 targetUser 是否為 manager 的直屬底下人員（與後端 server/routes.mjs 規則一致）
+ * - 不可對自己操作（防球員兼裁判與自我催繳）
+ * - admin：底下為所有 leader 與 member
+ * - leader：底下僅限所屬 Group／組別的一般同仁 member
+ */
+const isSubordinateOf = (manager, targetUser) => {
+  if (!manager || !targetUser || targetUser.id === manager.id) return false;
+  if (manager.role === 'admin') return targetUser.role !== 'admin';
+  if (manager.role !== 'leader') return false;
+  if (targetUser.role !== 'member') return false;
+  if (targetUser.groupName !== manager.groupName) return false;
+  if (manager.teamName && targetUser.teamName !== manager.teamName) return false;
+  return true;
+};
+
+/** 複製純文字至剪貼簿（支援 HTTPS Clipboard API 與內網 HTTP / file:// 降級備援） */
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // fall through to textarea fallback
+    }
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.className = 'sr-copy-helper';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  ta.remove();
+  return ok;
+}
 
 /** 當 Group 下拉選單切回「全部」時，自動重置並停用次層「組別」下拉選單 */
 const syncTeamSelectWithGroup = (groupSel, teamSel) => {
@@ -181,7 +229,7 @@ const wireBackdrop = (dlg) => {
   });
 };
 
-// 取得全站 8 個原生 <dialog> 彈窗參考並統一綁定點遮罩關閉
+// 取得全站 9 個原生 <dialog> 彈窗參考並統一綁定點遮罩關閉
 const autoReminderDialog = document.getElementById('autoReminderDialog');
 const submitTaskDialog = document.getElementById('submitTaskDialog');
 const notifDialog = document.getElementById('notifDialog');
@@ -190,6 +238,7 @@ const taskDetailDialog = document.getElementById('taskDetailDialog');
 const viewAuditDialog = document.getElementById('viewAuditDialog');
 const editContentDialog = document.getElementById('editContentDialog');
 const quickTextEditDialog = document.getElementById('quickTextEditDialog');
+const editUserDialog = document.getElementById('editUserDialog');
 const allDialogs = [
   autoReminderDialog,
   submitTaskDialog,
@@ -199,9 +248,28 @@ const allDialogs = [
   viewAuditDialog,
   editContentDialog,
   quickTextEditDialog,
+  editUserDialog,
 ];
 for (const d of allDialogs) {
   wireBackdrop(d);
+}
+
+/** 開啟「編輯部門成員」彈窗（由組織圖節點或表格編輯鈕觸發，僅管理員可用） */
+function openEditUserModal(userId) {
+  if (!state.bootstrap || state.bootstrap.user?.role !== 'admin') return;
+  const u = (state.bootstrap.allUsers || []).find((x) => x.id === userId);
+  if (!u) return;
+  state.editingUserId = u.id;
+  document.getElementById('editUserTitle').textContent = `編輯部門成員：${u.displayName}`;
+  document.getElementById('editUserAccountHint').textContent = `登入帳號：${u.username}（建立於 ${u.createdAt || '-'}）`;
+  document.getElementById('euDisplayName').value = u.displayName || '';
+  document.getElementById('euGroupName').value = u.groupName || '';
+  document.getElementById('euTeamName').value = u.teamName || '';
+  document.getElementById('euRole').value = u.role || 'member';
+  document.getElementById('euActive').value = u.active ? '1' : '0';
+  document.getElementById('euResetPassword').value = '';
+  editUserDialog.showModal();
+  document.getElementById('euDisplayName').focus();
 }
 
 /* ===== CUSTOMIZABLE SITE DISPLAY TEXT (PLAN 1 + PLAN 2) ===== */
@@ -811,21 +879,28 @@ function renderApp() {
   document.getElementById('btnToggleTextEdit').classList.toggle('hidden', !isAdmin);
   if (!isAdmin && state.textEditMode) setTextEditMode(false);
 
-  // Populate Group & Team selects
+  // Populate Group & Team selects (僅管理員需要跨 Group／跨組別篩選；主管與同仁僅看自己組別)
   const groups = [...new Set(members.map((m) => m.groupName || '未分組'))];
   const teams = [...new Set(members.map((m) => m.teamName).filter(Boolean))];
 
   const tgSel = document.getElementById('teamGroupFilter');
-  const prevTg = state.teamGroup || tgSel.value || 'all';
-  tgSel.innerHTML = '<option value="all">全部 Group</option>' + groups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('');
-  tgSel.value = groups.includes(prevTg) ? prevTg : 'all';
-  state.teamGroup = tgSel.value;
-
   const tsgSel = document.getElementById('teamSubGroupFilter');
-  const prevTsg = state.teamSubGroup || tsgSel.value || 'all';
-  tsgSel.innerHTML = '<option value="all">全部組別</option>' + teams.map((tm) => `<option value="${esc(tm)}">${esc(tm)}</option>`).join('');
-  tsgSel.value = teams.includes(prevTsg) ? prevTsg : 'all';
-  state.teamSubGroup = tsgSel.value;
+  tgSel.classList.toggle('hidden', !isAdmin);
+  tsgSel.classList.toggle('hidden', !isAdmin);
+  if (isAdmin) {
+    const prevTg = state.teamGroup || tgSel.value || 'all';
+    tgSel.innerHTML = '<option value="all">全部 Group</option>' + groups.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('');
+    tgSel.value = groups.includes(prevTg) ? prevTg : 'all';
+    state.teamGroup = tgSel.value;
+
+    const prevTsg = state.teamSubGroup || tsgSel.value || 'all';
+    tsgSel.innerHTML = '<option value="all">全部組別</option>' + teams.map((tm) => `<option value="${esc(tm)}">${esc(tm)}</option>`).join('');
+    tsgSel.value = teams.includes(prevTsg) ? prevTsg : 'all';
+    state.teamSubGroup = tsgSel.value;
+  } else {
+    state.teamGroup = 'all';
+    state.teamSubGroup = 'all';
+  }
 
   const mtlSel = document.getElementById('mTaskLevel');
   const mtgSel = document.getElementById('mTaskTargetGroup');
@@ -955,6 +1030,7 @@ function renderMyTab(unreadCount) {
           `<div class="flex-1">` +
             `<div class="flex-row-sm mb-4">` +
               `${typeBadge(t)}${levelBadge(t.trackerLevel)}${statusBadge}${myViewBadge}` +
+              (safeLink && safeLink !== '#' ? '<span class="tag tag-slate">附作業連結（詳情內開啟）</span>' : '') +
               (t.targetGroup !== 'all' ? `<span class="tag tag-slate">${esc(scopeLabel(t))}專屬</span>` : '') +
               `${editedBadge(t)}` +
             `</div>` +
@@ -970,9 +1046,6 @@ function renderMyTab(unreadCount) {
               : '') +
           `</div>` +
           `<div class="my-task-actions">` +
-            (safeLink && safeLink !== '#'
-              ? `<a class="btn btn-sm" href="${esc(safeLink)}" target="_blank" rel="noopener noreferrer">開啟連結 ↗</a>`
-              : '') +
             `<button class="btn btn-sm ${myStatus === 'confirmed' ? '' : 'btn-primary'}" data-view-task="${esc(t.id)}" type="button">${detailBtnLabel}</button>` +
             (myStatus === 'confirmed' ? '<span class="text-sm text-green fw-bold">✓ 已完成</span>' : '') +
           `</div>` +
@@ -995,14 +1068,19 @@ function renderTeamTab(isManager) {
     if (state.teamLevel === 'dept' && t.trackerLevel === 'team') continue;
     if (state.teamLevel === 'team' && t.trackerLevel === 'dept') continue;
 
+    // 非管理員僅顯示自己所屬組別（與自己有關）的成員進度，不顯示其他無關組別
     const scopeMembers = t.applicableUserIds
       .map((id) => memberMap.get(id))
-      .filter(
-        (m) =>
-          m &&
-          (state.teamGroup === 'all' || m.groupName === state.teamGroup) &&
-          (state.teamSubGroup === 'all' || m.teamName === state.teamSubGroup)
-      );
+      .filter((m) => {
+        if (!m) return false;
+        if (!isAdmin) {
+          if (m.groupName !== user.groupName) return false;
+          if (user.teamName && m.teamName !== user.teamName) return false;
+        }
+        if (state.teamGroup !== 'all' && m.groupName !== state.teamGroup) return false;
+        if (state.teamSubGroup !== 'all' && m.teamName !== state.teamSubGroup) return false;
+        return true;
+      });
 
     const subMap = new Map(t.submissions.map((s) => [s.userId, s]));
     const confirmed = [];
@@ -1029,9 +1107,14 @@ function renderTeamTab(isManager) {
     const lbl = [missing.length ? `未交 ${missing.length} 人` : '', pending.length ? `待確認 ${pending.length} 人` : ''].filter(Boolean).join(' · ');
     const viewSum = getItemViewSummary('task', t.id, scopeMembers);
 
+    // 只能對自己直屬底下且尚未確認完成的同仁發送催繳通知
+    const chaseableCount = t.applicableUserIds
+      .map((id) => memberMap.get(id))
+      .filter((m) => m && isSubordinateOf(user, m) && subMap.get(m.id)?.status !== 'confirmed').length;
+
     const actionBtns = [];
-    if (isManager && inc) {
-      actionBtns.push(`<button class="btn btn-xs btn-primary" data-send-chase="${esc(t.id)}" type="button">發送催繳通知</button>`);
+    if (isManager && chaseableCount > 0) {
+      actionBtns.push(`<button class="btn btn-xs btn-primary" data-send-chase="${esc(t.id)}" type="button">發送催繳通知（${chaseableCount}）</button>`);
     }
     if (isAdmin) {
       actionBtns.push(`<button class="btn btn-xs" data-edit-content="task" data-edit-id="${esc(t.id)}" type="button">編輯</button>`);
@@ -1128,21 +1211,37 @@ function renderLinksTab(links) {
     ? links
         .map((l) => {
           const href = sanitizeUrl(l.url) ?? '#';
+          const isCopyOnly = COPY_ONLY_LINK_TYPES.has(l.type);
           const viewSum = getItemViewSummary('link', l.id);
           const myStatus = viewSum.myView
             ? `<span class="text-xs text-green fw-bold">你已點閱 ${viewSum.myView.viewCount} 次</span>`
             : '<span class="text-xs muted">你尚未點閱</span>';
 
-          const cardMain =
-            href === '#'
-              ? `<button class="link-card link-card--placeholder" data-click-link="${esc(l.id)}" type="button">` +
-                  `<div class="link-type">${esc(lMap[l.type] || 'LINK')}</div>` +
-                  `<div><div class="fw-bold">${esc(l.title)} <span class="tag tag-slate">尚未設定</span></div><div class="text-sm muted">${esc(l.subtitle)}</div>${l.updatedAt ? `<div class="mt-4">${editedBadge(l)}</div>` : ''}</div>` +
-                `</button>`
-              : `<a class="link-card" data-click-link="${esc(l.id)}" href="${esc(href)}" target="_blank" rel="noopener noreferrer">` +
-                  `<div class="link-type">${esc(lMap[l.type] || 'LINK')}</div>` +
-                  `<div><div class="fw-bold">${esc(l.title)}</div><div class="text-sm muted">${esc(l.subtitle)}</div>${l.updatedAt ? `<div class="mt-4">${editedBadge(l)}</div>` : ''}</div>` +
-                `</a>`;
+          let cardMain;
+          if (isCopyOnly) {
+            cardMain =
+              `<button class="link-card link-card--copy" data-copy-link="${esc(l.id)}" type="button">` +
+                `<div class="link-type">${esc(lMap[l.type] || 'FILE')}</div>` +
+                `<div class="flex-1">` +
+                  `<div class="fw-bold">${esc(l.title)} <span class="tag tag-slate">${href === '#' ? '尚未設定' : '點擊複製連結'}</span></div>` +
+                  `<div class="text-sm muted">${esc(l.subtitle)}</div>` +
+                  (href !== '#' ? `<div class="link-path-preview mono">${esc(l.url)}</div>` : '') +
+                  `${l.updatedAt ? `<div class="mt-4">${editedBadge(l)}</div>` : ''}` +
+                `</div>` +
+              `</button>`;
+          } else if (href === '#') {
+            cardMain =
+              `<button class="link-card link-card--placeholder" data-click-link="${esc(l.id)}" type="button">` +
+                `<div class="link-type">${esc(lMap[l.type] || 'WEB')}</div>` +
+                `<div><div class="fw-bold">${esc(l.title)} <span class="tag tag-slate">尚未設定</span></div><div class="text-sm muted">${esc(l.subtitle)}</div>${l.updatedAt ? `<div class="mt-4">${editedBadge(l)}</div>` : ''}</div>` +
+              `</button>`;
+          } else {
+            cardMain =
+              `<a class="link-card" data-click-link="${esc(l.id)}" href="${esc(href)}" target="_blank" rel="noopener noreferrer">` +
+                `<div class="link-type">${esc(lMap[l.type] || 'WEB')}</div>` +
+                `<div><div class="fw-bold">${esc(l.title)} <span class="tag tag-dept">開啟網頁 ↗</span></div><div class="text-sm muted">${esc(l.subtitle)}</div>${l.updatedAt ? `<div class="mt-4">${editedBadge(l)}</div>` : ''}</div>` +
+              `</a>`;
+          }
 
           return (
             `<div class="link-card-wrap">` +
@@ -1165,7 +1264,8 @@ function renderLinksTab(links) {
 function renderManageTab({ forceSiteTextForm = false } = {}) {
   const { user, members, tasks, announcements, links, allUsers } = state.bootstrap;
   const memberMap = new Map(members.map((m) => [m.id, m]));
-  const isLeaderTarget = (m) =>
+  // 嚴格採用 isSubordinateOf：團隊主管絕不會在待審核佇列看到自己（防球員兼裁判）
+  const isLeaderScope = (m) =>
     user.role === 'admin' ||
     (m.groupName === user.groupName && (!user.teamName || m.teamName === user.teamName));
   const pendingItems = [];
@@ -1177,7 +1277,7 @@ function renderManageTab({ forceSiteTextForm = false } = {}) {
       if (!appSet.has(s.userId)) continue;
       const m = memberMap.get(s.userId);
       if (!m) continue;
-      if (!isLeaderTarget(m)) continue;
+      if (!isSubordinateOf(user, m)) continue;
       pendingItems.push({ task: t, member: m, sub: s });
     }
   }
@@ -1234,10 +1334,10 @@ function renderManageTab({ forceSiteTextForm = false } = {}) {
 
   for (const t of tasks) {
     const appSet = new Set(t.applicableUserIds);
-    const targetMembers = members.filter((m) => appSet.has(m.id) && isLeaderTarget(m));
+    const targetMembers = members.filter((m) => appSet.has(m.id) && isLeaderScope(m));
     pushRow('task', t, targetMembers);
   }
-  const visibleMembers = members.filter((m) => isLeaderTarget(m));
+  const visibleMembers = members.filter((m) => isLeaderScope(m));
   for (const a of announcements) pushRow('announcement', a, visibleMembers);
   for (const l of links) pushRow('link', l, visibleMembers);
 
@@ -1245,43 +1345,16 @@ function renderManageTab({ forceSiteTextForm = false } = {}) {
     coverageRows.join('') || '<tr><td colspan="5"><div class="empty-state">目前沒有可追蹤的清單項目。</div></td></tr>';
 
   if (user.role === 'admin' && Array.isArray(allUsers)) {
-    const groupMap = new Map();
-    for (const u of allUsers) {
-      const g = u.groupName || '未分組';
-      if (!groupMap.has(g)) groupMap.set(g, new Map());
-      const tm = u.teamName || '未分組';
-      groupMap.get(g).set(tm, (groupMap.get(g).get(tm) || 0) + 1);
-    }
-
-    const techGroups = [...groupMap.keys()].filter((g) => g.startsWith('技術group'));
-    const totalTeams = techGroups.reduce((acc, g) => acc + groupMap.get(g).size, 0);
-    const totalActive = allUsers.filter((u) => u.active).length;
-    document.getElementById('orgRosterSummaryText').textContent =
-      `技術部共 ${techGroups.length} 個 Group、${totalTeams} 個組，合計 ${allUsers.length} 筆帳號（啟用中 ${totalActive} 人）｜點擊下方組別標籤可快速篩選名單`;
-
-    document.getElementById('orgRosterGrid').innerHTML = [...groupMap.entries()]
-      .map(([gName, teamCounts]) => {
-        const gTotal = [...teamCounts.values()].reduce((a, b) => a + b, 0);
-        const pills = [...teamCounts.entries()]
-          .map(([tName, cnt]) => {
-            const isAct = state.adminUserGroup === gName && state.adminUserTeam === tName;
-            return `<button class="org-team-pill ${isAct ? 'active' : ''}" data-pick-org-group="${esc(gName)}" data-pick-org-team="${esc(tName)}" type="button">${esc(tName)} ${cnt}人</button>`;
-          })
-          .join('');
-        return (
-          `<div class="org-card">` +
-            `<div class="org-card-head">` +
-              `<strong class="text-sm">${esc(gName)}</strong>` +
-              `<button class="org-team-pill ${state.adminUserGroup === gName && state.adminUserTeam === 'all' ? 'active' : ''}" data-pick-org-group="${esc(gName)}" data-pick-org-team="all" type="button">共 ${gTotal} 人</button>` +
-            `</div>` +
-            `<div class="org-team-pills">${pills}</div>` +
-          `</div>`
-        );
-      })
-      .join('');
-
-    const allGroupNames = [...groupMap.keys()];
+    const allGroupNames = [...new Set(allUsers.map((u) => u.groupName || '未分組'))];
     const allTeamNames = [...new Set(allUsers.map((u) => u.teamName).filter(Boolean))];
+    const totalActive = allUsers.filter((u) => u.active).length;
+
+    // 填充新增／編輯成員表單用的 datalist 建議選項
+    const gList = document.getElementById('orgGroupDatalist');
+    if (gList) gList.innerHTML = allGroupNames.map((g) => `<option value="${esc(g)}"></option>`).join('');
+    const tList = document.getElementById('orgTeamDatalist');
+    if (tList) tList.innerHTML = allTeamNames.map((tm) => `<option value="${esc(tm)}"></option>`).join('');
+
     const ugSel = document.getElementById('adminUserGroupFilter');
     ugSel.innerHTML = '<option value="all">全部 Group</option>' + allGroupNames.map((g) => `<option value="${esc(g)}">${esc(g)}</option>`).join('');
     ugSel.value = allGroupNames.includes(state.adminUserGroup) ? state.adminUserGroup : 'all';
@@ -1301,7 +1374,99 @@ function renderManageTab({ forceSiteTextForm = false } = {}) {
       return true;
     });
 
+    const isChart = state.orgViewMode === 'chart';
+    document.getElementById('btnOrgViewChart').classList.toggle('active', isChart);
+    document.getElementById('btnOrgViewTable').classList.toggle('active', !isChart);
+    document.getElementById('btnOrgExpandAll').classList.toggle('hidden', !isChart);
+    document.getElementById('btnOrgCollapseAll').classList.toggle('hidden', !isChart);
+    document.getElementById('orgChartWrap').classList.toggle('hidden', !isChart);
+    document.getElementById('adminUserTableWrap').classList.toggle('hidden', isChart);
+
+    // 建構階層組織資料（頂層管理員＋各 Group → 各組別 → 成員）
+    const rootAdmins = filteredUsers.filter((u) => u.role === 'admin');
+    const orgUsers = filteredUsers.filter((u) => u.role !== 'admin');
+    const groupTree = new Map();
+    for (const u of orgUsers) {
+      const g = u.groupName || '未分組';
+      const tm = u.teamName || '未分組';
+      if (!groupTree.has(g)) groupTree.set(g, new Map());
+      if (!groupTree.get(g).has(tm)) groupTree.get(g).set(tm, []);
+      groupTree.get(g).get(tm).push(u);
+    }
+
+    const totalTeams = [...groupTree.values()].reduce((acc, tmMap) => acc + tmMap.size, 0);
+    document.getElementById('orgRosterSummaryText').textContent =
+      `共 ${groupTree.size} 個 Group、${totalTeams} 個組，合計 ${allUsers.length} 筆帳號（啟用中 ${totalActive} 人）｜點擊任一成員卡片即可編輯資料、組別或權限`;
     document.getElementById('adminUserCountHint').textContent = `顯示 ${filteredUsers.length} / ${allUsers.length} 人`;
+
+    const roleOrder = { admin: 0, leader: 1, member: 2 };
+    const sortMembers = (arr) =>
+      [...arr].sort((a, b) => {
+        if (a.active !== b.active) return a.active ? -1 : 1;
+        const ra = roleOrder[a.role] ?? 9;
+        const rb = roleOrder[b.role] ?? 9;
+        if (ra !== rb) return ra - rb;
+        return String(a.displayName).localeCompare(String(b.displayName), 'zh-Hant');
+      });
+
+    const renderMemberCard = (u, extraCls = '') =>
+      `<button class="org-member-card ${extraCls} ${u.role === 'leader' ? 'is-leader' : u.role === 'admin' ? 'is-admin' : ''} ${u.active ? '' : 'is-inactive'}" data-edit-user="${esc(u.id)}" type="button">` +
+        `<div class="org-member-meta">` +
+          `<span class="org-member-name">${esc(u.displayName)}</span>` +
+          `<span class="org-member-sub mono">${esc(u.username)} · ${roleLabel(u.role)}${u.active ? '' : '（已停用）'}</span>` +
+        `</div>` +
+        `<span class="org-member-edit-hint">編輯</span>` +
+      `</button>`;
+
+    const autoExpand = Boolean(uq || state.adminUserGroup !== 'all' || state.adminUserTeam !== 'all');
+    const deptTitle = getEffectiveSiteText(state.bootstrap.settings).deptName || '技術部';
+    const groupBranchesHtml = [...groupTree.entries()]
+      .map(([gName, teamMap]) => {
+        const gCount = [...teamMap.values()].reduce((acc, arr) => acc + arr.length, 0);
+        const isOpen = autoExpand || state.expandedOrgGroups.has(gName);
+        const teamsHtml = [...teamMap.entries()]
+          .map(([tName, list]) => {
+            const sorted = sortMembers(list);
+            return (
+              `<div class="org-team-node">` +
+                `<div class="org-team-head">` +
+                  `<div><strong class="text-sm">${esc(tName)}</strong> <span class="text-xs muted mono">(${sorted.length}人)</span></div>` +
+                  `<button class="btn btn-xs" data-prefill-org-group="${esc(gName)}" data-prefill-org-team="${esc(tName === '未分組' ? '' : tName)}" type="button">＋新增</button>` +
+                `</div>` +
+                `<div class="org-member-list">${sorted.map((u) => renderMemberCard(u)).join('')}</div>` +
+              `</div>`
+            );
+          })
+          .join('');
+
+        return (
+          `<div class="org-group-node">` +
+            `<div class="org-group-head">` +
+              `<button class="org-group-toggle" data-toggle-org-group="${esc(gName)}" type="button" aria-expanded="${isOpen ? 'true' : 'false'}">` +
+                `<span>${isOpen ? '▾' : '▸'} ${esc(gName)}</span>` +
+                `<span class="tag tag-dept">${teamMap.size} 組 · ${gCount} 人</span>` +
+              `</button>` +
+              `<button class="btn btn-xs" data-prefill-org-group="${esc(gName)}" data-prefill-org-team="" type="button">＋新增至此 Group</button>` +
+            `</div>` +
+            (isOpen ? `<div class="org-group-body"><div class="org-team-grid">${teamsHtml}</div></div>` : '') +
+          `</div>`
+        );
+      })
+      .join('');
+
+    document.getElementById('orgChartWrap').innerHTML = filteredUsers.length
+      ? `<div class="org-root-box">` +
+          `<div class="org-root-head">` +
+            `<div class="org-root-title">${esc(deptTitle)}（組織圖頂層）</div>` +
+            `<span class="tag tag-dept">篩選顯示 ${filteredUsers.length} 人 · 啟用中 ${totalActive} 人</span>` +
+          `</div>` +
+          (rootAdmins.length
+            ? `<div class="org-root-members">${sortMembers(rootAdmins).map((u) => renderMemberCard(u, 'is-admin')).join('')}</div>`
+            : '') +
+        `</div>` +
+        (groupBranchesHtml ? `<div class="org-trunk"></div><div class="org-group-list">${groupBranchesHtml}</div>` : '')
+      : '<div class="empty-state">目前篩選條件下沒有符合的部門成員。</div>';
+
     document.getElementById('adminUserTbody').innerHTML = filteredUsers.length
       ? filteredUsers
           .map(
@@ -1313,8 +1478,11 @@ function renderManageTab({ forceSiteTextForm = false } = {}) {
                 `<td>${esc(u.teamName || '-')}</td>` +
                 `<td>${roleLabel(u.role)}</td>` +
                 `<td><span class="tag ${u.active ? 'tag-green' : 'tag-slate'}">${u.active ? '啟用中' : '已停用'}</span></td>` +
-                `<td>` +
-                  `<button class="btn btn-xs ${u.active ? 'btn-danger' : 'btn-green'}" data-toggle-user="${esc(u.id)}" data-next-active="${u.active ? '0' : '1'}" type="button">${u.active ? '停用' : '啟用'}</button>` +
+                `<td class="nowrap">` +
+                  `<div class="flex-row-sm">` +
+                    `<button class="btn btn-xs btn-ink" data-edit-user="${esc(u.id)}" type="button">編輯</button>` +
+                    `<button class="btn btn-xs ${u.active ? 'btn-danger' : 'btn-green'}" data-toggle-user="${esc(u.id)}" data-next-active="${u.active ? '0' : '1'}" type="button">${u.active ? '停用' : '啟用'}</button>` +
+                  `</div>` +
                 `</td>` +
               `</tr>`
           )
@@ -1360,6 +1528,8 @@ function resetTransientUIState() {
   state.detailTaskId = null;
   state.auditContext = null;
   state.editingTarget = null;
+  state.editingUserId = null;
+  state.orgViewMode = 'chart';
   state.quickEditTextKey = null;
   state.siteTextDirty = false;
   switchTab('my');
@@ -1860,19 +2030,56 @@ document.getElementById('adminUserSearch').addEventListener('input', (e) => {
   if (state.bootstrap) renderManageTab();
 });
 
-document.getElementById('orgRosterGrid').addEventListener('click', (e) => {
-  const pill = e.target.closest('[data-pick-org-group]');
-  if (!pill) return;
-  const g = pill.dataset.pickOrgGroup;
-  const tm = pill.dataset.pickOrgTeam;
-  if (state.adminUserGroup === g && state.adminUserTeam === tm) {
-    state.adminUserGroup = 'all';
-    state.adminUserTeam = 'all';
-  } else {
-    state.adminUserGroup = g;
-    state.adminUserTeam = tm;
+document.getElementById('btnOrgViewChart').addEventListener('click', () => {
+  state.orgViewMode = 'chart';
+  if (state.bootstrap) renderManageTab();
+});
+
+document.getElementById('btnOrgViewTable').addEventListener('click', () => {
+  state.orgViewMode = 'table';
+  if (state.bootstrap) renderManageTab();
+});
+
+document.getElementById('btnOrgExpandAll').addEventListener('click', () => {
+  const allUsers = state.bootstrap?.allUsers || [];
+  for (const u of allUsers) {
+    if (u.role !== 'admin') state.expandedOrgGroups.add(u.groupName || '未分組');
   }
   if (state.bootstrap) renderManageTab();
+});
+
+document.getElementById('btnOrgCollapseAll').addEventListener('click', () => {
+  state.expandedOrgGroups.clear();
+  if (state.bootstrap) renderManageTab();
+});
+
+document.getElementById('orgChartWrap').addEventListener('click', (e) => {
+  const toggleBtn = e.target.closest('[data-toggle-org-group]');
+  if (toggleBtn) {
+    const g = toggleBtn.dataset.toggleOrgGroup;
+    if (state.expandedOrgGroups.has(g)) state.expandedOrgGroups.delete(g);
+    else state.expandedOrgGroups.add(g);
+    if (state.bootstrap) renderManageTab();
+    return;
+  }
+
+  const prefillBtn = e.target.closest('[data-prefill-org-group]');
+  if (prefillBtn) {
+    const g = prefillBtn.dataset.prefillOrgGroup || '';
+    const tm = prefillBtn.dataset.prefillOrgTeam || '';
+    document.getElementById('uNewGroup').value = g;
+    document.getElementById('uNewTeam').value = tm;
+    const unameEl = document.getElementById('uNewUsername');
+    unameEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    unameEl.focus();
+    showToast(`已預填「${g}${tm ? ` / ${tm}` : ''}」，請輸入帳號與姓名建立新成員`);
+    return;
+  }
+
+  const editMemberBtn = e.target.closest('[data-edit-user]');
+  if (editMemberBtn) {
+    openEditUserModal(editMemberBtn.dataset.editUser);
+  }
 });
 
 document.getElementById('viewAuditGroupFilter').addEventListener('change', (e) => {
@@ -1881,6 +2088,11 @@ document.getElementById('viewAuditGroupFilter').addEventListener('change', (e) =
 });
 
 document.getElementById('adminUserTbody').addEventListener('click', async (e) => {
+  const editBtn = e.target.closest('[data-edit-user]');
+  if (editBtn) {
+    openEditUserModal(editBtn.dataset.editUser);
+    return;
+  }
   const btn = e.target.closest('[data-toggle-user]');
   if (!btn) return;
   try {
@@ -1890,6 +2102,38 @@ document.getElementById('adminUserTbody').addEventListener('click', async (e) =>
   } catch (err) {
     showToast(err.message);
   }
+});
+
+document.getElementById('btnCloseEditUser').addEventListener('click', () => editUserDialog.close());
+document.getElementById('btnCancelEditUser').addEventListener('click', () => editUserDialog.close());
+document.getElementById('editUserForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const uid = state.editingUserId;
+  if (!uid) return;
+  const displayName = document.getElementById('euDisplayName').value.trim();
+  if (!displayName) return showToast('請填寫成員姓名');
+  const payload = {
+    displayName,
+    groupName: document.getElementById('euGroupName').value.trim() || '未分組',
+    teamName: document.getElementById('euTeamName').value.trim(),
+    role: document.getElementById('euRole').value,
+    active: document.getElementById('euActive').value === '1',
+  };
+  const resetPassword = document.getElementById('euResetPassword').value;
+  if (resetPassword) payload.resetPassword = resetPassword;
+
+  const saveBtn = document.getElementById('btnSaveEditUser');
+  await withBusyButton(saveBtn, '儲存中…', async () => {
+    try {
+      state.bootstrap = await api.updateUser(uid, payload);
+      state.expandedOrgGroups.add(payload.groupName);
+      editUserDialog.close();
+      renderApp();
+      showToast('已更新部門成員資料！');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 });
 
 /* ===== VIEW TRACKING & AUDIT MODALS ===== */
@@ -1944,6 +2188,21 @@ document.getElementById('appShell').addEventListener('click', async (e) => {
       if (!view) renderApp();
       else showToast(view.viewCount === 1 ? '已記錄你閱讀此公告' : `已更新閱讀紀錄（共 ${view.viewCount} 次）`);
     }
+    return;
+  }
+
+  const copyLinkBtn = e.target.closest('[data-copy-link]');
+  if (copyLinkBtn) {
+    const id = copyLinkBtn.dataset.copyLink;
+    const link = (state.bootstrap?.links || []).find((x) => x.id === id);
+    await trackItemView('link', id, { silent: true });
+    const rawUrl = link?.url || '#';
+    if (!rawUrl || rawUrl === '#') {
+      showToast('已記錄點閱（此資料夾／檔案尚未設定路徑或連結）');
+      return;
+    }
+    const copied = await copyTextToClipboard(rawUrl);
+    showToast(copied ? `已複製連結：${rawUrl}` : `請手動複製：${rawUrl}`);
     return;
   }
 
