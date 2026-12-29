@@ -12,11 +12,11 @@
   <meta name="referrer" content="no-referrer" />
   <title>技術部作業平台</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=2.0.2" />
-  <script src="./roster.js?v=2.0.2" defer></script>
-  <script src="./site-text.js?v=2.0.2" defer></script>
-  <script src="./api.js?v=2.0.2" defer></script>
-  <script src="./app.js?v=2.0.2" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=2.1.0" />
+  <script src="./roster.js?v=2.1.0" defer></script>
+  <script src="./site-text.js?v=2.1.0" defer></script>
+  <script src="./api.js?v=2.1.0" defer></script>
+  <script src="./app.js?v=2.1.0" defer></script>
 </head>
 <body>
   <div id="toastStack" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
@@ -49,7 +49,7 @@
         <div id="demoQuickBox" class="demo-quick-box" hidden>
           <div class="demo-quick-label">快速體驗帳號（本機展示資料）</div>
           <div class="demo-quick-grid">
-            <button type="button" class="btn btn-ghost btn-xs" data-demo-user="makoto" data-demo-pass="Admin@2026">Makoto（管理網頁）</button>
+            <button type="button" class="btn btn-ghost btn-xs" data-demo-user="makoto" data-demo-pass="Admin@2026">Makoto（最高權限）</button>
             <button type="button" class="btn btn-ghost btn-xs" data-demo-user="lin_dh" data-demo-pass="Member@2026">林志明（部門長）</button>
             <button type="button" class="btn btn-ghost btn-xs" data-demo-user="wang" data-demo-pass="Member@2026">王小明（組長）</button>
             <button type="button" class="btn btn-ghost btn-xs" data-demo-user="lee" data-demo-pass="Member@2026">李俊傑（僅瀏覽）</button>
@@ -88,10 +88,16 @@
             </div>
           </div>
           <div class="mobile-user-actions">
+            <button type="button" id="btnSearchMobile" class="btn btn-ghost btn-xs">搜尋</button>
             <button type="button" id="btnNotifMobile" class="btn btn-ghost btn-xs">通知 <span id="notifBadgeMobile" class="nav-count nav-count--danger" hidden>0</span></button>
             <button type="button" id="btnLogoutMobile" class="btn btn-ghost btn-xs">登出</button>
           </div>
         </div>
+
+        <button type="button" id="btnOpenSearch" class="search-trigger" aria-label="站內模糊搜尋（快捷鍵 Ctrl+K）">
+          <span>站內搜尋...</span>
+          <kbd class="kbd-hint">Ctrl K</kbd>
+        </button>
 
         <nav class="sidebar-nav" role="tablist" aria-label="主要功能頁籤">
           <button type="button" class="jp-nav-item is-active" data-tab="my" role="tab" aria-selected="true">
@@ -215,6 +221,7 @@
           <div class="org-toolbar">
             <div id="orgGroupTabs" class="pill-strip"></div>
             <div class="org-legend-bar">
+              <span class="legend-item"><span class="dot dot--super"></span>最高權限（權限 4）</span>
               <span class="legend-item"><span class="dot dot--indigo"></span>管理網頁（權限 3）</span>
               <span class="legend-item"><span class="dot dot--matcha"></span>可新增內容（權限 2）</span>
               <span class="legend-item"><span class="dot dot--muted"></span>僅瀏覽（權限 1）</span>
@@ -717,7 +724,8 @@
         <select id="uNewPerm">
           <option value="1">1. 只能瀏覽</option>
           <option value="2">2. 可以新增內容，不能管理網頁</option>
-          <option value="3">3. 可以新增內容，也可以管理網頁</option>
+          <option value="3">3. 網頁管理（組織圖與內容管理）</option>
+          <option id="uNewPermOpt4" value="4">4. 最高權限（可即時編輯模板文字與系統主控）</option>
         </select>
       </div>
       <div class="jp-field">
@@ -785,8 +793,15 @@
         <label class="perm-radio-card">
           <input type="radio" name="euPerm" value="3" />
           <span>
-            <strong>3. 可以新增內容，也可以管理網頁</strong>
-            <small>完整管理權限：可調整組織圖、設定他人權限、編輯刪除內容與網站文字。</small>
+            <strong>3. 網頁管理（組織圖與內容管理）</strong>
+            <small>可調整組織圖、設定成員權限（1–3）、編輯刪除已發布的公告作業與連結。</small>
+          </span>
+        </label>
+        <label id="euPermCard4" class="perm-radio-card">
+          <input type="radio" name="euPerm" value="4" />
+          <span>
+            <strong>4. 最高權限（編輯模板文字與系統主控）</strong>
+            <small>擁有全部管理權限，並可即時編輯全站模板文字（套用立即更新）與設定其他最高權限成員。</small>
           </span>
         </label>
       </fieldset>
@@ -859,6 +874,31 @@
         </div>
       </div>
     </form>
+  </dialog>
+  <!-- 彈窗 15：全站快捷模糊搜尋（Command Palette，Ctrl+K 開啟） -->
+  <dialog id="searchDialog" class="jp-dialog jp-dialog--md search-dialog">
+    <div class="search-dialog-head">
+      <input
+        id="globalSearchInput"
+        type="search"
+        class="search-dialog-input"
+        placeholder="搜尋作業、公告、連結（支援多關鍵字與跳字模糊比對，例如：工時核、第1組 週報）"
+        autocomplete="off"
+      />
+      <button type="button" class="icon-close" data-close-dialog="searchDialog" aria-label="關閉搜尋">✕</button>
+    </div>
+    <div class="search-scope-bar" role="group" aria-label="搜尋範圍篩選">
+      <button type="button" class="jp-pill is-active" data-search-scope="all">全部</button>
+      <button type="button" class="jp-pill" data-search-scope="task">作業</button>
+      <button type="button" class="jp-pill" data-search-scope="announcement">公告</button>
+      <button type="button" class="jp-pill" data-search-scope="link">常用連結</button>
+      <button type="button" id="searchScopeMemberBtn" class="jp-pill" data-search-scope="member" hidden>成員</button>
+    </div>
+    <div id="globalSearchResults" class="search-results-list"></div>
+    <div class="search-dialog-foot">
+      <span>支援標題與內文模糊搜尋（↑↓ 選擇 · Enter 開啟 · Esc 關閉）</span>
+      <span id="globalSearchCount" class="dialog-meta"></span>
+    </div>
   </dialog>
 </body>
 </html>

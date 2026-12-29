@@ -152,11 +152,16 @@ const VALID_ROLES = ['dept_head', 'group_leader', 'leader', 'member'];
 
 function normalizePermissionLevel(val, fallback = 1) {
   const n = Number(val);
-  if (n === 1 || n === 2 || n === 3) return n;
+  if (n === 1 || n === 2 || n === 3 || n === 4) return n;
   return fallback;
 }
 
-/** 權限 3：可新增內容，也可以管理網頁 */
+/** 權限 4：最高權限（可即時編輯模板文字與系統主控） */
+function isSuperAdmin(user) {
+  return Number(user?.permissionLevel ?? user?.permission_level ?? 1) >= 4;
+}
+
+/** 權限 3 以上：可新增內容，也可以管理網頁（組織圖、編輯刪除內容、權限 1–3） */
 function isWebAdmin(user) {
   return Number(user?.permissionLevel ?? user?.permission_level ?? 1) >= 3;
 }
@@ -166,7 +171,7 @@ function canCreateContent(user) {
   return Number(user?.permissionLevel ?? user?.permission_level ?? 1) >= 2;
 }
 
-/** 驗證是否具備「可新增內容」以上權限（權限 2 或 3，否則 403） */
+/** 驗證是否具備「可新增內容」以上權限（權限 2–4，否則 403） */
 function assertManager(ctx) {
   assertAuthenticated(ctx);
   if (!canCreateContent(ctx.user)) {
@@ -174,11 +179,19 @@ function assertManager(ctx) {
   }
 }
 
-/** 驗證是否具備「可管理網頁」權限（權限 3，否則 403） */
+/** 驗證是否具備「可管理網頁」以上權限（權限 3–4，否則 403） */
 function assertAdmin(ctx) {
   assertAuthenticated(ctx);
   if (!isWebAdmin(ctx.user)) {
-    throw new HttpError(403, '權限不足：僅限具備「管理網頁（權限 3）」的成員操作');
+    throw new HttpError(403, '權限不足：僅限具備「網頁管理（權限 3 以上）」的成員操作');
+  }
+}
+
+/** 驗證是否具備「最高權限」（權限 4，否則 403） */
+function assertSuperAdmin(ctx) {
+  assertAuthenticated(ctx);
+  if (!isSuperAdmin(ctx.user)) {
+    throw new HttpError(403, '權限不足：僅限「最高權限（權限 4）」成員可編輯模板文字或管理最高權限');
   }
 }
 
@@ -393,7 +406,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const method = req.method.toUpperCase();
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: 'server', version: '2.0.0' });
+    return sendJson(res, 200, { ok: true, mode: 'server', version: '2.1.0' });
   }
 
   // Login (no prior session required)
@@ -1003,6 +1016,9 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const role = VALID_ROLES.includes(body.role) ? body.role : 'member';
     const defaultPerm = role === 'member' ? 1 : 2;
     const permissionLevel = normalizePermissionLevel(body.permissionLevel, defaultPerm);
+    if (permissionLevel >= 4 && !isSuperAdmin(ctx.user)) {
+      throw new HttpError(403, '權限不足：僅最高權限（權限 4）可建立最高權限成員');
+    }
     const password = String(body.password ?? '');
     const pwdErr = validatePasswordStrength(password);
     if (pwdErr) throw new HttpError(400, pwdErr);
@@ -1026,19 +1042,25 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     if (!target) throw new HttpError(404, '找不到該帳號');
 
     const body = await readJsonBody(req);
+    const currentTargetPerm = Number(target.permission_level ?? 1);
     const nextRole = VALID_ROLES.includes(body.role) ? body.role : target.role;
     const nextPerm = body.permissionLevel !== undefined
-      ? normalizePermissionLevel(body.permissionLevel, Number(target.permission_level ?? 1))
-      : Number(target.permission_level ?? 1);
+      ? normalizePermissionLevel(body.permissionLevel, currentTargetPerm)
+      : currentTargetPerm;
     const nextActive = body.active !== undefined ? (body.active ? 1 : 0) : target.active;
 
-    // Prevent removing the last active web admin (permission_level === 3)
-    if (Number(target.permission_level ?? 1) >= 3 && (nextPerm < 3 || nextActive === 0)) {
-      const otherAdmins = db
-        .prepare('SELECT COUNT(*) AS cnt FROM users WHERE permission_level >= 3 AND active = 1 AND id != ?')
+    // 防止越權：權限 3 不可修改現有權限 4 成員，也不可將任何人升為權限 4
+    if ((currentTargetPerm >= 4 || nextPerm >= 4) && !isSuperAdmin(ctx.user)) {
+      throw new HttpError(403, '權限不足：僅最高權限（權限 4）可設定或變更最高權限成員');
+    }
+
+    // 防止鎖死：系統至少須保留 1 位啟用中的最高權限成員（權限 4）
+    if (currentTargetPerm >= 4 && (nextPerm < 4 || nextActive === 0)) {
+      const otherSupers = db
+        .prepare('SELECT COUNT(*) AS cnt FROM users WHERE permission_level >= 4 AND active = 1 AND id != ?')
         .get(uid).cnt;
-      if (otherAdmins < 1) {
-        throw new HttpError(400, '系統至少須保留 1 位啟用中的網頁管理員（權限 3）');
+      if (otherSupers < 1) {
+        throw new HttpError(400, '系統至少須保留 1 位啟用中的最高權限成員（權限 4）');
       }
     }
 
@@ -1077,9 +1099,9 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, effectiveCtx) });
   }
 
-  // Admin: Portal settings & customizable site display text
+  // Super Admin (Level 4): Portal settings & live customizable template text
   if (method === 'PATCH' && pathname === '/api/settings') {
-    assertAdmin(ctx);
+    assertSuperAdmin(ctx);
     const body = await readJsonBody(req);
     const upsert = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
     if (body.reset === true) {

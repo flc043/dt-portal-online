@@ -905,13 +905,14 @@ describe('dt-portal-online server & security suite', () => {
     assert.equal(seededMembers.filter((u) => u.role === 'group_leader').length, 6);
     assert.equal(seededMembers.filter((u) => u.role === 'leader').length, 30);
     assert.equal(seededMembers.filter((u) => u.role === 'member').length, 83);
-    assert.equal(seededMembers.filter((u) => u.permissionLevel === 3).length, 1);
+    assert.equal(seededMembers.filter((u) => u.permissionLevel === 4).length, 1);
     const makoto = seededMembers.find((u) => u.username === 'makoto');
     assert.equal(makoto.role, 'member');
-    assert.equal(makoto.permissionLevel, 3);
+    assert.equal(makoto.permissionLevel, 4);
     assert.equal(makoto.groupName, '技術group 1');
 
-    // 2. Decoupled 3-level permission test: promote lee (member, Lv.1) -> Lv.2 (can create content, cannot manage web) -> Lv.3 (can manage web) -> back to Lv.1
+    // 2. Decoupled 4-level permission test:
+    //    Lv.1 (browse) -> Lv.2 (create content, no web admin) -> Lv.3 (web admin, no template text / no Lv.4 edit) -> Lv.4 (template text & super admin)
     const leeCreateDenied = await req('/api/announcements', {
       method: 'POST',
       cookie: lee.cookie,
@@ -935,13 +936,13 @@ describe('dt-portal-online server & security suite', () => {
     });
     assert.equal(leeCreateOk.res.status, 201, 'Lv.2 member CAN create content');
     const createdAnnId = leeCreateOk.json.bootstrap.announcements.find((a) => a.title === '權限2公告測試')?.id;
-    const leeAdminDenied = await req('/api/settings', {
+    const leeLv2SettingsDenied = await req('/api/settings', {
       method: 'PATCH',
       cookie: lee.cookie,
       csrf: lee.csrf,
       body: { deptName: '不可修改' },
     });
-    assert.equal(leeAdminDenied.res.status, 403, 'Lv.2 member CANNOT manage website settings');
+    assert.equal(leeLv2SettingsDenied.res.status, 403, 'Lv.2 member CANNOT edit template text');
 
     const promoteLv3 = await req('/api/users/u_lee', {
       method: 'PATCH',
@@ -950,12 +951,34 @@ describe('dt-portal-online server & security suite', () => {
       body: { permissionLevel: 3 },
     });
     assert.equal(promoteLv3.res.status, 200);
-    const leeDeleteOk = await req(`/api/announcements/${createdAnnId}`, {
+    const leeLv3DeleteOk = await req(`/api/announcements/${createdAnnId}`, {
       method: 'DELETE',
       cookie: lee.cookie,
       csrf: lee.csrf,
     });
-    assert.equal(leeDeleteOk.res.status, 200, 'Lv.3 member CAN manage/delete published content');
+    assert.equal(leeLv3DeleteOk.res.status, 200, 'Lv.3 web admin CAN delete published content');
+    const leeLv3SettingsDenied = await req('/api/settings', {
+      method: 'PATCH',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { deptName: '權限3不可改模板文字' },
+    });
+    assert.equal(leeLv3SettingsDenied.res.status, 403, 'Lv.3 web admin CANNOT edit template text (Lv.4 only)');
+    const leeLv3EscalateDenied = await req('/api/users/u_lee', {
+      method: 'PATCH',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { permissionLevel: 4 },
+    });
+    assert.equal(leeLv3EscalateDenied.res.status, 403, 'Lv.3 web admin CANNOT self-escalate to Lv.4');
+    const leeLv3TouchLv4Denied = await req('/api/users/u_admin', {
+      method: 'PATCH',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { displayName: '嘗試修改最高權限' },
+    });
+    assert.equal(leeLv3TouchLv4Denied.res.status, 403, 'Lv.3 web admin CANNOT modify an existing Lv.4 user');
+
     await req('/api/users/u_lee', {
       method: 'PATCH',
       cookie: admin.cookie,
@@ -1089,14 +1112,14 @@ describe('dt-portal-online server & security suite', () => {
       const migrated = initDatabase(legacyPath);
       const legacyRow = migrated.prepare('SELECT role, permission_level FROM users WHERE id = ?').get('u_legacy');
       assert.equal(legacyRow.role, 'dept_head');
-      assert.equal(legacyRow.permission_level, 3);
+      assert.equal(legacyRow.permission_level, 4);
       migrated.close();
     } finally {
       fs.rmSync(legacyPath, { force: true });
     }
 
-    // 9. UI files must not contain forbidden wording (GitHub Pages / 內網 / 外網 / INTRANET / 獨立認證)
-    //    and Org Chart tab must be hidden by default and restricted to web admins (permissionLevel 3)
+    // 9. UI files must not contain forbidden wording (GitHub Pages / 內網 / 外網 / INTRANET / 獨立認證),
+    //    Org Chart tab must be hidden by default, and fuzzy search dialog must exist
     const root = path.resolve(import.meta.dirname, '..');
     for (const rel of ['public/index.html', 'public/site-text.js', 'public/app.js']) {
       const src = fs.readFileSync(path.join(root, rel), 'utf8');
@@ -1105,7 +1128,9 @@ describe('dt-portal-online server & security suite', () => {
     const indexHtml = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
     const appJs = fs.readFileSync(path.join(root, 'public/app.js'), 'utf8');
     assert(indexHtml.includes('id="tabBtnOrg"') && /id="tabBtnOrg"[^>]*\bhidden\b/.test(indexHtml), 'Org Chart tab must be hidden by default');
+    assert(indexHtml.includes('id="searchDialog"') && indexHtml.includes('id="globalSearchInput"'), 'Fuzzy search dialog must exist');
     assert(appJs.includes("$('tabBtnOrg').hidden = !webAdmin;"), 'Org Chart tab visibility must be restricted to web admins');
+    assert(appJs.includes("$('btnToggleTextEdit').hidden = !superAdmin;"), 'Live template text editing must be restricted to Lv.4 super admins');
   });
 
   it('has clean JS syntax and valid api.js method bindings across all public modules', () => {

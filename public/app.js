@@ -34,6 +34,10 @@
     detailRemaining: MIN_VIEW_SECONDS,
     pollTimer: null,
     reminderShownThisSession: false,
+    searchScope: 'all',
+    searchQuery: '',
+    searchResults: [],
+    searchSelectedIdx: 0,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -55,6 +59,10 @@
     return Number(u?.permissionLevel ?? 1);
   }
 
+  function isSuperAdmin(u) {
+    return permLevelOf(u) >= 4;
+  }
+
   function isWebAdmin(u) {
     return permLevelOf(u) >= 3;
   }
@@ -72,14 +80,16 @@
 
   function permLabelShort(level) {
     const n = Number(level ?? 1);
-    if (n >= 3) return '管理網頁';
+    if (n >= 4) return '最高權限';
+    if (n === 3) return '管理網頁';
     if (n === 2) return '可新增';
     return '瀏覽';
   }
 
   function permLabelFull(level) {
     const n = Number(level ?? 1);
-    if (n >= 3) return '權限 3・可管理網頁';
+    if (n >= 4) return '權限 4・最高權限（模板編輯）';
+    if (n === 3) return '權限 3・網頁管理';
     if (n === 2) return '權限 2・可新增內容';
     return '權限 1・僅瀏覽';
   }
@@ -249,20 +259,28 @@
     const loc = [user.groupName, user.teamName].filter(Boolean).join(' / ');
     $('userTeamText').textContent = `${loc} ・ ${roleLabel(user.role)}`;
 
-    const roleBadge = $('userRoleBadge');
-    roleBadge.textContent = permLabelFull(user.permissionLevel);
-    roleBadge.className = `perm-pill ${isWebAdmin(user) ? 'perm-pill--admin' : canCreateContent(user) ? 'perm-pill--editor' : ''}`;
-
-    const modeTag = boot.mode === 'demo' ? '展示模式' : '';
-    $('footerMeta').textContent = `${settings.deptName || '技術部'} · v${settings.version || '2.0.0'}${modeTag ? ` · ${modeTag}` : ''}`;
-
-    // 依 3 級權限顯示／隱藏管理與組織圖入口（部門組織圖僅限權限 3 網頁管理員瀏覽與操作）
     const canManageContent = canCreateContent(user);
     const webAdmin = isWebAdmin(user);
+    const superAdmin = isSuperAdmin(user);
+
+    const roleBadge = $('userRoleBadge');
+    roleBadge.textContent = permLabelFull(user.permissionLevel);
+    roleBadge.className = `perm-pill ${superAdmin ? 'perm-pill--super' : webAdmin ? 'perm-pill--admin' : canManageContent ? 'perm-pill--editor' : ''}`;
+
+    const modeTag = boot.mode === 'demo' ? '展示模式' : '';
+    $('footerMeta').textContent = `${settings.deptName || '技術部'} · v${settings.version || '2.1.0'}${modeTag ? ` · ${modeTag}` : ''}`;
+
+    // 依 4 級權限顯示／隱藏入口：
+    // - 權限 4（最高權限）：可編輯全站模板文字與設定權限 4
+    // - 權限 3 以上（網頁管理）：可瀏覽與操作部門組織圖、編輯刪除內容、設定權限 1–3
+    // - 權限 2 以上（可新增內容）：可進入審核與管理頁
     $('tabBtnOrg').hidden = !webAdmin;
     $('tabBtnManage').hidden = !canManageContent;
-    $('btnToggleTextEdit').hidden = !webAdmin;
-    $('btnOpenSiteTextDialog').hidden = !webAdmin;
+    $('btnToggleTextEdit').hidden = !superAdmin;
+    $('btnOpenSiteTextDialog').hidden = !superAdmin;
+    $('uNewPermOpt4').hidden = !superAdmin;
+    $('euPermCard4').hidden = !superAdmin;
+    $('searchScopeMemberBtn').hidden = !webAdmin;
     $('orgAdminActions').hidden = !webAdmin;
     $('btnResetDemo').hidden = boot.mode !== 'demo';
 
@@ -1123,7 +1141,7 @@
   }
 
   function openSiteTextDialog() {
-    if (!isWebAdmin(state.boot?.user)) return;
+    if (!isSuperAdmin(state.boot?.user)) return;
     const settings = state.boot?.settings || {};
     const groups = new Map();
     for (const f of SITE_TEXT_SCHEMA) {
@@ -1154,10 +1172,343 @@
   }
 
   // =========================================================================
+  // 站內模糊搜尋引擎（支援多關鍵字、全形／半形、中英文跳字子序列與英文 1 字容錯）
+  // =========================================================================
+
+  function normalizeSearchText(str) {
+    return String(str ?? '').normalize('NFKC').toLowerCase();
+  }
+
+  function isSubsequence(needle, haystack) {
+    if (!needle) return true;
+    let i = 0;
+    for (let j = 0; j < haystack.length && i < needle.length; j++) {
+      if (haystack[j] === needle[i]) i++;
+    }
+    return i === needle.length;
+  }
+
+  function withinEditDistanceOne(a, b) {
+    const la = a.length;
+    const lb = b.length;
+    if (Math.abs(la - lb) > 1) return false;
+    let i = 0;
+    let j = 0;
+    let diffs = 0;
+    while (i < la && j < lb) {
+      if (a[i] === b[j]) {
+        i++;
+        j++;
+      } else {
+        diffs++;
+        if (diffs > 1) return false;
+        if (la > lb) i++;
+        else if (lb > la) j++;
+        else {
+          i++;
+          j++;
+        }
+      }
+    }
+    if (i < la || j < lb) diffs++;
+    return diffs <= 1;
+  }
+
+  function scoreTokenAgainstText(token, rawText) {
+    const norm = normalizeSearchText(rawText);
+    if (!norm) return 0;
+    if (norm.includes(token)) return 100;
+    const compact = norm.replace(/\s+/g, '');
+    if (compact.includes(token)) return 85;
+    if (token.length >= 2 && isSubsequence(token, compact)) return 55;
+    if (/^[a-z0-9]{4,}$/.test(token)) {
+      const words = norm.split(/[^a-z0-9]+/).filter((w) => w.length >= 3);
+      if (words.some((w) => withinEditDistanceOne(token, w))) return 45;
+    }
+    return 0;
+  }
+
+  function highlightFuzzyText(rawText, tokens) {
+    const str = String(rawText ?? '');
+    if (!str || !tokens.length) return esc(str);
+    const normChars = Array.from(str).map((ch) => ch.normalize('NFKC').toLowerCase());
+    const hitMask = new Array(normChars.length).fill(false);
+
+    for (const token of tokens) {
+      const tChars = Array.from(token);
+      if (!tChars.length) continue;
+      // 1. 優先標亮連續子字串
+      let matchedContiguous = false;
+      for (let start = 0; start <= normChars.length - tChars.length; start++) {
+        let ok = true;
+        for (let k = 0; k < tChars.length; k++) {
+          if (normChars[start + k] !== tChars[k]) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          for (let k = 0; k < tChars.length; k++) hitMask[start + k] = true;
+          matchedContiguous = true;
+        }
+      }
+      // 2. 若無連續命中則標亮子序列字元（跳字模糊命中）
+      if (!matchedContiguous && tChars.length >= 2) {
+        const positions = [];
+        let ti = 0;
+        for (let idx = 0; idx < normChars.length && ti < tChars.length; idx++) {
+          if (normChars[idx] === tChars[ti]) {
+            positions.push(idx);
+            ti++;
+          }
+        }
+        if (ti === tChars.length) {
+          for (const pos of positions) hitMask[pos] = true;
+        }
+      }
+    }
+
+    const origChars = Array.from(str);
+    let out = '';
+    let inMark = false;
+    for (let i = 0; i < origChars.length; i++) {
+      if (hitMask[i] && !inMark) {
+        out += '<mark class="search-mark">';
+        inMark = true;
+      } else if (!hitMask[i] && inMark) {
+        out += '</mark>';
+        inMark = false;
+      }
+      out += esc(origChars[i]);
+    }
+    if (inMark) out += '</mark>';
+    return out;
+  }
+
+  function buildSearchCorpus() {
+    const boot = state.boot;
+    if (!boot) return [];
+    const items = [];
+    for (const t of boot.tasks || []) {
+      const scope = t.targetGroup === 'all' ? '全體技術部' : [t.targetGroup, t.targetTeam !== 'all' ? t.targetTeam : ''].filter(Boolean).join(' / ');
+      items.push({
+        type: 'task',
+        typeLabel: '作業',
+        badgeClass: 'badge--indigo',
+        id: t.id,
+        title: t.title,
+        body: [t.desc, t.cycle, scope, formatDue(t.dueDate)].filter(Boolean).join(' ・ '),
+      });
+    }
+    for (const a of boot.announcements || []) {
+      items.push({
+        type: 'announcement',
+        typeLabel: '公告',
+        badgeClass: 'badge--matcha',
+        id: a.id,
+        title: a.title,
+        body: [a.category, a.author, a.content].filter(Boolean).join(' ・ '),
+      });
+    }
+    for (const l of boot.links || []) {
+      items.push({
+        type: 'link',
+        typeLabel: '連結',
+        badgeClass: 'badge--ochre',
+        id: l.id,
+        title: l.title,
+        body: [l.subtitle, l.url].filter(Boolean).join(' ・ '),
+        url: l.url,
+        linkType: l.type,
+      });
+    }
+    if (isWebAdmin(boot.user)) {
+      const pool = boot.allUsers || boot.members || [];
+      for (const u of pool) {
+        items.push({
+          type: 'member',
+          typeLabel: '成員',
+          badgeClass: 'badge--neutral',
+          id: u.id,
+          title: `${u.displayName} (${u.username})`,
+          body: [u.groupName, u.teamName, roleLabel(u.role), permLabelFull(u.permissionLevel)].filter(Boolean).join(' ・ '),
+        });
+      }
+    }
+    return items;
+  }
+
+  function renderGlobalSearchResults() {
+    const q = normalizeSearchText(state.searchQuery).trim();
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+    const corpus = buildSearchCorpus().filter((it) => state.searchScope === 'all' || it.type === state.searchScope);
+
+    let ranked = [];
+    if (tokens.length === 0) {
+      ranked = corpus.slice(0, 12).map((item) => ({ item, score: 1 }));
+    } else {
+      for (const item of corpus) {
+        let total = 0;
+        let allMatched = true;
+        for (const tok of tokens) {
+          const titleScore = scoreTokenAgainstText(tok, item.title) * 2;
+          const bodyScore = scoreTokenAgainstText(tok, item.body);
+          const best = Math.max(titleScore, bodyScore);
+          if (best === 0) {
+            allMatched = false;
+            break;
+          }
+          total += best;
+        }
+        if (allMatched) ranked.push({ item, score: total });
+      }
+      ranked.sort((a, b) => b.score - a.score);
+    }
+
+    state.searchResults = ranked.slice(0, 30).map((r) => r.item);
+    if (state.searchSelectedIdx >= state.searchResults.length) {
+      state.searchSelectedIdx = 0;
+    }
+
+    $('globalSearchCount').textContent = tokens.length
+      ? `找到 ${ranked.length} 筆結果`
+      : `快速瀏覽（共 ${corpus.length} 筆可搜尋項目）`;
+
+    const wrap = $('globalSearchResults');
+    if (state.searchResults.length === 0) {
+      wrap.innerHTML = '<div class="empty-state">找不到符合的標題或內容，試試簡短關鍵字或空白分隔詞彙。</div>';
+      return;
+    }
+
+    wrap.innerHTML = state.searchResults
+      .map(
+        (it, idx) => `
+        <button type="button" class="search-result-item ${idx === state.searchSelectedIdx ? 'is-selected' : ''}" data-search-idx="${idx}">
+          <div class="search-result-top">
+            <span class="badge ${it.badgeClass}">${esc(it.typeLabel)}</span>
+            <span class="search-result-title">${highlightFuzzyText(it.title, tokens)}</span>
+          </div>
+          <div class="search-result-snippet">${highlightFuzzyText(it.body, tokens)}</div>
+        </button>
+      `
+      )
+      .join('');
+  }
+
+  function openSearchDialog() {
+    if (!state.boot?.user) return;
+    if (state.searchScope === 'member' && !isWebAdmin(state.boot.user)) {
+      state.searchScope = 'all';
+    }
+    state.searchQuery = '';
+    state.searchSelectedIdx = 0;
+    $('globalSearchInput').value = '';
+    document.querySelectorAll('[data-search-scope]').forEach((b) => {
+      b.classList.toggle('is-active', b.dataset.searchScope === state.searchScope);
+    });
+    renderGlobalSearchResults();
+    openDialog('searchDialog');
+    setTimeout(() => $('globalSearchInput').focus(), 20);
+  }
+
+  async function activateSearchResult(idx) {
+    const item = state.searchResults[idx];
+    if (!item) return;
+    closeDialog('searchDialog');
+    if (item.type === 'task') {
+      openTaskDetail(item.id);
+    } else if (item.type === 'announcement') {
+      state.infoSubTab = 'announcements';
+      switchTab('info');
+      renderInfoTab();
+      api.recordView('announcement', item.id).then((updated) => {
+        if (updated) {
+          state.boot = updated;
+          renderInfoTab();
+        }
+      }).catch(() => {});
+    } else if (item.type === 'link') {
+      state.infoSubTab = 'links';
+      switchTab('info');
+      renderInfoTab();
+      if (item.linkType !== 'web' && item.url) {
+        try {
+          await navigator.clipboard.writeText(item.url);
+          toast(`已複製路徑：${item.title}`);
+        } catch (_) {
+          toast(`路徑：${item.url}`);
+        }
+      }
+      api.recordView('link', item.id).then((updated) => {
+        if (updated) {
+          state.boot = updated;
+          renderInfoTab();
+        }
+      }).catch(() => {});
+    } else if (item.type === 'member' && isWebAdmin(state.boot?.user)) {
+      switchTab('org');
+      openEditUserModal(item.id);
+    }
+  }
+
+  // =========================================================================
   // 事件綁定
   // =========================================================================
 
   function bindEvents() {
+    // 快捷鍵 Ctrl+K / Cmd+K 開啟全站模糊搜尋
+    document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        if (!state.boot?.user) return;
+        e.preventDefault();
+        const dlg = $('searchDialog');
+        if (dlg.open) closeDialog('searchDialog');
+        else openSearchDialog();
+      }
+    });
+
+    $('btnOpenSearch').addEventListener('click', openSearchDialog);
+    $('btnSearchMobile').addEventListener('click', openSearchDialog);
+
+    $('globalSearchInput').addEventListener('input', (e) => {
+      state.searchQuery = e.target.value;
+      state.searchSelectedIdx = 0;
+      renderGlobalSearchResults();
+    });
+
+    $('globalSearchInput').addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (state.searchResults.length) {
+          state.searchSelectedIdx = (state.searchSelectedIdx + 1) % state.searchResults.length;
+          renderGlobalSearchResults();
+        }
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (state.searchResults.length) {
+          state.searchSelectedIdx = (state.searchSelectedIdx - 1 + state.searchResults.length) % state.searchResults.length;
+          renderGlobalSearchResults();
+        }
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (state.searchResults.length) activateSearchResult(state.searchSelectedIdx);
+      }
+    });
+
+    document.querySelectorAll('[data-search-scope]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.searchScope = btn.dataset.searchScope;
+        state.searchSelectedIdx = 0;
+        document.querySelectorAll('[data-search-scope]').forEach((b) => b.classList.toggle('is-active', b === btn));
+        renderGlobalSearchResults();
+      });
+    });
+
+    $('globalSearchResults').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-search-idx]');
+      if (btn) activateSearchResult(Number(btn.dataset.searchIdx));
+    });
+
     // 通用彈窗關閉
     document.addEventListener('click', (e) => {
       const closeTarget = e.target.closest('[data-close-dialog]');
