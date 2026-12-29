@@ -36,15 +36,15 @@
   // 【可修改】每個 Group 底下的分組名稱
   const TEAMS_PER_GROUP = ['第1組', '第2組', '第3組', '第4組', '第5組'];
 
-  // 【可修改】各 Group 底下 5 個組的實際編制人數（各組第 1 位自動設為 leader 團隊主管，其餘為 member）
-  // 目前總計 119 名技術同仁 + 1 名管理員 = 120 人
+  // 【可修改】各 Group 底下 5 個組的實際編制人數（各組第 1 位自動設為 leader Team Leader，其餘為 member）
+  // 加上每個 Group 各 1 位 Group Leader（6 人）與 1 位部門長（admin），合計 120 人
   const TEAM_SIZES = {
-    '技術group 1': [5, 4, 3, 4, 5],
-    '技術group 2': [4, 5, 3, 4, 3],
-    '技術group 3': [5, 3, 4, 5, 4],
-    '技術group 4': [3, 4, 5, 4, 3],
-    '技術group 5': [5, 4, 3, 4, 4],
-    '技術group 6': [4, 3, 5, 3, 4],
+    '技術group 1': [5, 4, 3, 4, 4],
+    '技術group 2': [4, 4, 3, 4, 3],
+    '技術group 3': [4, 3, 4, 5, 4],
+    '技術group 4': [3, 4, 4, 4, 3],
+    '技術group 5': [4, 4, 3, 4, 4],
+    '技術group 6': [4, 3, 4, 3, 4],
   };
 
   // 自動產生範例同仁姓名用的常見姓氏與名字池（確保不重複）
@@ -74,8 +74,8 @@
   };
 
   /**
-   * 產生完整技術部 120 人帳號清單（包含第 1 筆系統管理員 makoto）
-   * @returns {Array<{id:string, username:string, displayName:string, groupName:string, teamName:string, email:string, role:'admin'|'leader'|'member'}>}
+   * 產生完整技術部 120 人四層組織帳號清單（部門長 → Group Leader → Team Leader → Member）
+   * @returns {Array<{id:string, username:string, displayName:string, groupName:string, teamName:string, email:string, role:'admin'|'group_leader'|'leader'|'member'}>}
    */
   function generateTechDeptRoster() {
     const users = [
@@ -111,6 +111,18 @@
       const groupName = TECH_GROUPS[gIdx];
       const gNum = gIdx + 1;
       const sizes = TEAM_SIZES[groupName];
+
+      // 每個 Group 首位為該 Group 的 Group Leader（直屬部門長，統管該 Group 底下所有 Team）
+      const glUsername = `g${gNum}_gl`;
+      users.push({
+        id: `u_${glUsername}`,
+        username: glUsername,
+        displayName: nextUniqueName(),
+        groupName,
+        teamName: '',
+        email: `${glUsername}@intranet.local`,
+        role: 'group_leader',
+      });
 
       for (let tIdx = 0; tIdx < TEAMS_PER_GROUP.length; tIdx++) {
         const teamName = TEAMS_PER_GROUP[tIdx];
@@ -157,7 +169,7 @@
         teamName,
         count: sizes[idx],
       }));
-      const total = sizes.reduce((a, b) => a + b, 0);
+      const total = sizes.reduce((a, b) => a + b, 0) + 1; // +1 Group Leader
       return { groupName, teams, total };
     });
     const totalTechMembers = groups.reduce((a, g) => a + g.total, 0);

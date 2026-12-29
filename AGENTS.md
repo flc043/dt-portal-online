@@ -52,7 +52,7 @@ dt-portal-online/
 │   ├── app.js                  # 前端狀態管理、畫面渲染、10 秒詳閱門檻、通知提醒與文字編輯器
 │   └── favicon.svg             # 網站圖示
 └── tests/
-    └── server.test.mjs         # node:test 自動化整合測試與資安檢查（目前 18 項測試）
+    └── server.test.mjs         # node:test 自動化整合測試與資安檢查（目前 20 項測試）
 ```
 
 > **關鍵共用架構**：`public/roster.js` 與 `public/site-text.js` 寫成經典 IIFE 掛載於 `globalThis`，前端瀏覽器以 `<script defer>` 直接載入（相容 `file://`），後端 [`server/db.mjs`](server/db.mjs) 則透過 `node:vm` 沙盒直接讀取同一份檔案，確保前後端資料結構永不漂移。
@@ -62,13 +62,14 @@ dt-portal-online/
 ## 3. 核心業務規則（修改前務必確認）
 
 1. **組織編制（`public/roster.js`）**
-   - 部門名稱預設為「**技術部**」，底下共有 **6 個 Group**（`技術group 1` ～ `技術group 6`），每個 Group 各有 **5 個組**（`第1組` ～ `第5組`，共 30 組）。
-   - 每組 3～5 人（首位為 `leader` 團隊主管，其餘為 `member` 一般同仁），加上 1 名系統管理員 `makoto`（`admin`），全體合計 **120 人**。
-   - 預設體驗帳號：`makoto`（`Admin@2026`，管理員）、`wang`（`Member@2026`，`技術group 1 / 第1組` 主管）、`lee`（`Member@2026`，`技術group 2 / 第1組` 一般同仁）。
+   - 部門名稱預設為「**技術部**」，採四層架構：**部門長（`admin`）→ Group Leader（`group_leader`）→ Team Leader（`leader`）→ Member（`member`）**。
+   - 預設共有 **6 個 Group**（`技術group 1` ～ `技術group 6`，各含 1 位 `group_leader`：`g1_gl` ～ `g6_gl`），每個 Group 各有 **5 個組**（`第1組` ～ `第5組`，共 30 組，每組 3～5 人），加上 1 名部門長 `makoto`（`admin`），全體合計 **120 人**；管理員可於四層樹狀組織圖上隨時新增任意數量的 Group、Team 或 Member。
+   - 預設體驗帳號：`makoto`（`Admin@2026`，部門長）、`g1_gl`（`Member@2026`，`技術group 1` Group Leader）、`wang`（`Member@2026`，`技術group 1 / 第1組` Team Leader）、`lee`（`Member@2026`，`技術group 2 / 第1組` Member）。
 
 2. **角色權限（RBAC）、防球員兼裁判與個人關聯可見隔離**
-   - `admin`（系統管理員）：可管理所有部門成員（透過互動式組織圖檢視與編輯）、指派作業、編輯與刪除已發布內容、自訂全站顯示文字；僅能看到自己派發或與自己有關的作業，催繳對象不含自己或其他管理員。
-   - `leader`（團隊主管）：僅能建立 `team` 層級作業（自動鎖定自己所屬 Group／組別，且派發主管本人不列入受派繳交名單）；**嚴禁自行審核自己的繳交（防球員兼裁判，回傳 403）**，僅能審核與催繳自己組內的 `member`。
+   - `admin`（部門長／系統管理員）：可透過四層樹狀組織圖管理所有成員與彈性新增 Group／Team／Member、指派作業、編輯與刪除已發布內容、自訂全站顯示文字；僅能看到自己派發或與自己有關的作業，催繳對象不含自己或其他管理員。
+   - `group_leader`（Group Leader）：可建立所屬 Group 全體或指定組別的作業（自動鎖定自己所屬 Group）；**嚴禁自行審核自己的繳交（403）**，可審核與催繳所屬 Group 內的 `leader` 與 `member`。
+   - `leader`（Team Leader）：僅能建立 `team` 層級作業（自動鎖定自己所屬 Group／組別，且派發主管本人不列入受派繳交名單）；**嚴禁自行審核自己的繳交（防球員兼裁判，回傳 403）**，僅能審核與催繳自己組內的 `member`。
    - `member`（一般同仁）：只能檢視適用自己的作業，不可檢視或回報其他組別的作業。
    - 強制規則（後端 `canUserViewTask` / `isSubordinateOf` 與前端 Demo `canDemoUserViewTask` / `isDemoSubordinateOf` 必須一致）：**每個人只看得到跟自己有關的作業（自己派發或適用對象包含自己），且只能對直屬底下人員審核與催繳**。
 

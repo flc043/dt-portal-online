@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { createAppServer, loadDotEnvFile } from '../server/index.mjs';
+import { initDatabase } from '../server/db.mjs';
 
 let server;
 let baseUrl;
@@ -886,6 +887,155 @@ describe('dt-portal-online server & security suite', () => {
     const appSrc = fs.readFileSync(path.join(root, 'public/app.js'), 'utf8');
     assert(!appSrc.includes('>開啟連結 ↗</a>'), 'My Tasks card must not include direct link button');
     assert(appSrc.includes('前往作業連結 ↗'), 'Task Detail modal must retain task link button');
+  });
+
+  it('supports v1.10.0 4-tier org hierarchy (group_leader RBAC, dynamic Group/Team creation, and legacy DB migration)', async () => {
+    const admin = await loginAs('makoto', 'Admin@2026');
+    const g1gl = await loginAs('g1_gl', 'Member@2026');
+    const wang = await loginAs('wang', 'Member@2026');
+    const lee = await loginAs('lee', 'Member@2026');
+
+    // 1. Verify seeded 4-tier counts (1 admin + 6 group_leaders + 30 leaders + 83 members = 120)
+    const boot = await req('/api/bootstrap', { cookie: admin.cookie });
+    const seededMembers = boot.json.members.filter((m) => m.username !== 'lin_test');
+    assert.equal(seededMembers.length, 120);
+    assert.equal(seededMembers.filter((u) => u.role === 'admin').length, 1);
+    assert.equal(seededMembers.filter((u) => u.role === 'group_leader').length, 6);
+    assert.equal(seededMembers.filter((u) => u.role === 'leader').length, 30);
+    assert.equal(seededMembers.filter((u) => u.role === 'member').length, 83);
+
+    // 2. group_leader creates Group-wide task (forced to own group even if another group is requested)
+    const glTask = await req('/api/tasks', {
+      method: 'POST',
+      cookie: g1gl.cookie,
+      csrf: g1gl.csrf,
+      body: { title: 'Group 1 全群組週報', targetGroup: '技術group 2', targetTeam: '' },
+    });
+    assert.equal(glTask.res.status, 201);
+    const glTaskObj = glTask.json.bootstrap.tasks.find((t) => t.id === glTask.json.id);
+    assert.equal(glTaskObj.targetGroup, '技術group 1', 'group_leader task must be locked to own Group');
+    assert.equal(glTaskObj.targetTeam, 'all');
+
+    // 3. group_leader cannot self-review on dept task t01 (403)
+    const glSubmit = await req('/api/tasks/t01/submit', {
+      method: 'POST',
+      cookie: g1gl.cookie,
+      csrf: g1gl.csrf,
+      body: { note: 'GL 自行回報' },
+    });
+    assert.equal(glSubmit.res.status, 200);
+    const glSelfReview = await req('/api/tasks/t01/review', {
+      method: 'POST',
+      cookie: g1gl.cookie,
+      csrf: g1gl.csrf,
+      body: { userId: 'u_g1_gl', action: 'confirm' },
+    });
+    assert.equal(glSelfReview.res.status, 403, 'group_leader must not self-review');
+
+    // 4. group_leader CAN review leader (wang) in own Group, and CANNOT review lee in Group 2
+    const wangSub = await req(`/api/tasks/${glTask.json.id}/submit`, {
+      method: 'POST',
+      cookie: wang.cookie,
+      csrf: wang.csrf,
+      body: { note: '第1組週報已上傳' },
+    });
+    assert.equal(wangSub.res.status, 200);
+    const glReviewWang = await req(`/api/tasks/${glTask.json.id}/review`, {
+      method: 'POST',
+      cookie: g1gl.cookie,
+      csrf: g1gl.csrf,
+      body: { userId: 'u_wang', action: 'confirm' },
+    });
+    assert.equal(glReviewWang.res.status, 200);
+
+    const glReviewCross = await req('/api/tasks/t01/review', {
+      method: 'POST',
+      cookie: g1gl.cookie,
+      csrf: g1gl.csrf,
+      body: { userId: 'u_lee', action: 'confirm' },
+    });
+    assert.equal(glReviewCross.res.status, 403, 'group_leader must not review another Group');
+
+    // 5. group_leader can chase subordinates in own Group (excluding self & already confirmed wang)
+    const glChase = await req(`/api/tasks/${glTask.json.id}/chase`, {
+      method: 'POST',
+      cookie: g1gl.cookie,
+      csrf: g1gl.csrf,
+      body: {},
+    });
+    assert.equal(glChase.res.status, 200);
+    assert(glChase.json.notifiedCount >= 10, 'group_leader should chase unconfirmed leaders & members in own Group');
+    await req(`/api/tasks/${glTask.json.id}`, { method: 'DELETE', cookie: admin.cookie, csrf: admin.csrf });
+
+    // 6. Admin can dynamically create a new Group and a new Team inside the Org Chart
+    const addNewGroup = await req('/api/users', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: {
+        username: 'g7_gl_test',
+        displayName: '新群組長',
+        role: 'group_leader',
+        groupName: '技術group 7',
+        teamName: '',
+        password: 'NewUser@2026',
+      },
+    });
+    assert.equal(addNewGroup.res.status, 201);
+    const addNewTeam = await req('/api/users', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: {
+        username: 'g7_t1_lead',
+        displayName: '新組長',
+        role: 'leader',
+        groupName: '技術group 7',
+        teamName: '第1組',
+        password: 'NewUser@2026',
+      },
+    });
+    assert.equal(addNewTeam.res.status, 201);
+    assert(addNewTeam.json.bootstrap.members.some((u) => u.groupName === '技術group 7' && u.role === 'group_leader'));
+    assert(addNewTeam.json.bootstrap.members.some((u) => u.groupName === '技術group 7' && u.teamName === '第1組' && u.role === 'leader'));
+
+    // 7. Legacy SQLite DB (CHECK without group_leader) auto-migrates cleanly on initDatabase
+    const { DatabaseSync } = await import('node:sqlite');
+    const legacyPath = path.join(os.tmpdir(), `dt-portal-legacy-${Date.now()}.sqlite`);
+    try {
+      const legacy = new DatabaseSync(legacyPath);
+      legacy.exec(`
+        CREATE TABLE users (
+          id TEXT PRIMARY KEY,
+          username TEXT UNIQUE NOT NULL,
+          display_name TEXT NOT NULL,
+          group_name TEXT NOT NULL DEFAULT '',
+          team_name TEXT NOT NULL DEFAULT '',
+          email TEXT NOT NULL DEFAULT '',
+          role TEXT NOT NULL CHECK (role IN ('admin', 'leader', 'member')),
+          password_hash TEXT NOT NULL,
+          active INTEGER NOT NULL DEFAULT 1,
+          notify_popup INTEGER NOT NULL DEFAULT 1,
+          notify_desktop INTEGER NOT NULL DEFAULT 1,
+          remind_days INTEGER NOT NULL DEFAULT 3,
+          created_at TEXT NOT NULL
+        );
+        INSERT INTO users (id, username, display_name, group_name, team_name, email, role, password_hash, created_at)
+        VALUES ('u_legacy', 'legacy_admin', '舊版管理員', '技術部', '', '', 'admin', 'salt:hash', '2026-01-01T00:00:00Z');
+      `);
+      legacy.close();
+
+      const migrated = initDatabase(legacyPath);
+      migrated.prepare(
+        `INSERT INTO users (id, username, display_name, group_name, team_name, email, role, password_hash, created_at)
+         VALUES ('u_new_gl', 'new_gl', '升級群組長', '技術group 1', '', '', 'group_leader', 'salt:hash', '2026-12-29T00:00:00Z')`
+      ).run();
+      const row = migrated.prepare('SELECT role FROM users WHERE id = ?').get('u_new_gl');
+      assert.equal(row.role, 'group_leader');
+      migrated.close();
+    } finally {
+      fs.rmSync(legacyPath, { force: true });
+    }
   });
 
   it('has clean JS syntax across all public modules', () => {

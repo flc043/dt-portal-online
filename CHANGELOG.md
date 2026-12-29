@@ -3,6 +3,16 @@
 All notable changes to `dt-portal-online` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) and [Semantic Versioning](https://semver.org/lang/zh-TW/).
 
+## [1.10.0] - 2026-12-29
+### Added
+- **四層式樹狀部門組織圖（部門長 → Group Leader → Team Leader → Member）**：
+  - 依技術部實際階層藍圖重新設計「審核與管理 → 技術部組織圖」，採**深藍（部門長）→ 靛藍（Group Leader）→ 淺藍橫向並排（Team Leader）→ 垂直左側支線清單（Member）**樹狀結構，並提供 Group 快速切換分頁（`技術group 1` ～ `技術group 6`、任意自訂 Group 與 `檢視全部 Group`）。
+  - **彈性新增 Group／Team／Member**：於組織圖上直接內建 `＋ 新增 Group`、`＋ 新增部門長`、`＋ 新增 Group Leader`、`＋ 新增 Team`、`＋ 新增 Member` 節點，點擊即開啟預填所屬階層與角色的「新增部門成員」視窗（`#createUserDialog`），可隨時自由輸入新 Group 或新組別名稱並即時長出對應分支；點擊任一成員節點即可直接開啟編輯視窗修改資料、調整角色或重設密碼。
+- **新增 `group_leader`（Group Leader）角色與完整四層 RBAC**：
+  - 技術部預設名單為 6 個 Group 各配置 1 位 `group_leader`（`g1_gl` ～ `g6_gl`），全體維持 **120 人**編制（1 部門長 ＋ 6 Group Leader ＋ 30 Team Leader ＋ 83 Member）。
+  - `group_leader` 可派發所屬 Group 全體或單一組別作業、審核與催繳所屬 Group 內的 `leader` 與 `member`（嚴禁自行審核或跨 Group 越權）。
+  - 後端 SQLite 啟動時自動偵測舊版 `users` 資料表 `CHECK` 限制並無縫遷移升級，保留既有資料不遺失。
+
 ## [1.9.0] - 2026-12-29
 ### Added
 - **管理員部門組織圖與直接編輯成員**：將「審核與管理 → 技術部組織名單」升級為階層式互動組織圖（`技術部` 頂層管理員 → 6 個 Group 分支 → 30 個組別節點與成員卡片），支援展開／收合、一鍵切換組織圖／表格檢視、各組快速新增成員捷徑，並可點擊任一成員卡片開啟「編輯部門成員」視窗修改姓名、Group、組別、角色權限、啟用狀態或重設密碼。

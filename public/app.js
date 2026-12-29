@@ -55,7 +55,7 @@ const state = {
   auditContext: null,             // 瀏覽紀錄明細彈窗的當前目標資訊
   editingTarget: null,            // 管理員編輯已發布內容彈窗的目標（{ itemType, itemId }）
   orgViewMode: 'chart',           // 管理員組織名單檢視模式（'chart' 組織圖 | 'table' 表格）
-  expandedOrgGroups: new Set(['技術group 1']), // 組織圖中展開中的 Group 名稱集合
+  selectedOrgGroup: '技術group 1', // 組織圖目前聚焦顯示的 Group（'all' 表示全部群組）
   editingUserId: null,            // 管理員「編輯部門成員」彈窗目前編輯中的帳號 ID
   textEditMode: false,            // 是否開啟方案 2「畫面點擊即改文字模式」
   quickEditTextKey: null,         // 快捷文字編輯彈窗目前編輯中的欄位鍵名
@@ -71,14 +71,19 @@ const MIN_VIEW_SECONDS = 10;
 const COPY_ONLY_LINK_TYPES = new Set(['folder', 'ppt', 'xls', 'doc', 'pdf']);
 
 /**
- * 判斷 targetUser 是否為 manager 的直屬底下人員（與後端 server/routes.mjs 規則一致）
+ * 判斷 targetUser 是否為 manager 的直屬底下人員（與後端 server/routes.mjs 四層規則一致）
  * - 不可對自己操作（防球員兼裁判與自我催繳）
- * - admin：底下為所有 leader 與 member
- * - leader：底下僅限所屬 Group／組別的一般同仁 member
+ * - admin（部門長）：底下為所有 group_leader / leader / member
+ * - group_leader（Group Leader）：底下為同 Group 的 leader / member
+ * - leader（Team Leader）：底下僅限同 Group 且同組別的 member
  */
 const isSubordinateOf = (manager, targetUser) => {
   if (!manager || !targetUser || targetUser.id === manager.id) return false;
   if (manager.role === 'admin') return targetUser.role !== 'admin';
+  if (manager.role === 'group_leader') {
+    if (targetUser.role !== 'leader' && targetUser.role !== 'member') return false;
+    return targetUser.groupName === manager.groupName;
+  }
   if (manager.role !== 'leader') return false;
   if (targetUser.role !== 'member') return false;
   if (targetUser.groupName !== manager.groupName) return false;
@@ -215,7 +220,14 @@ async function withBusyButton(btn, busyLabel, fn) {
   }
 }
 
-const roleLabel = (role) => (role === 'admin' ? '管理員' : role === 'leader' ? '團隊主管' : '一般同仁');
+const roleLabel = (role) =>
+  role === 'admin'
+    ? '部門長'
+    : role === 'group_leader'
+      ? 'Group Leader'
+      : role === 'leader'
+        ? 'Team Leader'
+        : 'Member';
 const itemTypeLabel = (type) => (type === 'task' ? '作業' : type === 'announcement' ? '公告' : '常用連結');
 const levelBadge = (lv) =>
   lv === 'dept' ? '<span class="tag tag-dept">部門主管</span>' : lv === 'team' ? '<span class="tag tag-team">團隊主管</span>' : '<span class="tag tag-both">部門＋團隊</span>';
@@ -229,7 +241,7 @@ const wireBackdrop = (dlg) => {
   });
 };
 
-// 取得全站 9 個原生 <dialog> 彈窗參考並統一綁定點遮罩關閉
+// 取得全站 10 個原生 <dialog> 彈窗參考並統一綁定點遮罩關閉
 const autoReminderDialog = document.getElementById('autoReminderDialog');
 const submitTaskDialog = document.getElementById('submitTaskDialog');
 const notifDialog = document.getElementById('notifDialog');
@@ -239,6 +251,7 @@ const viewAuditDialog = document.getElementById('viewAuditDialog');
 const editContentDialog = document.getElementById('editContentDialog');
 const quickTextEditDialog = document.getElementById('quickTextEditDialog');
 const editUserDialog = document.getElementById('editUserDialog');
+const createUserDialog = document.getElementById('createUserDialog');
 const allDialogs = [
   autoReminderDialog,
   submitTaskDialog,
@@ -249,12 +262,13 @@ const allDialogs = [
   editContentDialog,
   quickTextEditDialog,
   editUserDialog,
+  createUserDialog,
 ];
 for (const d of allDialogs) {
   wireBackdrop(d);
 }
 
-/** 開啟「編輯部門成員」彈窗（由組織圖節點或表格編輯鈕觸發，僅管理員可用） */
+/** 開啟「編輯部門成員」彈窗（由組織圖節點或表格編輯鈕觸發，僅部門長／管理員可用） */
 function openEditUserModal(userId) {
   if (!state.bootstrap || state.bootstrap.user?.role !== 'admin') return;
   const u = (state.bootstrap.allUsers || []).find((x) => x.id === userId);
@@ -270,6 +284,29 @@ function openEditUserModal(userId) {
   document.getElementById('euResetPassword').value = '';
   editUserDialog.showModal();
   document.getElementById('euDisplayName').focus();
+}
+
+/** 開啟「快速新增成員／組織節點」彈窗（支援預填 Group、Team、層級，保留彈性新增任意 Group／Team／Member） */
+function openCreateUserModal({
+  groupName = '',
+  teamName = '',
+  role = 'member',
+  title = '新增部門成員',
+  hint = '填寫新成員資料後將立即顯示於組織圖對應位置；可自由輸入全新 Group 或組別名稱。',
+  focusField = 'uNewUsername',
+} = {}) {
+  if (!state.bootstrap || state.bootstrap.user?.role !== 'admin') return;
+  document.getElementById('createUserTitle').textContent = title;
+  document.getElementById('createUserHint').textContent = hint;
+  document.getElementById('uNewUsername').value = '';
+  document.getElementById('uNewName').value = '';
+  document.getElementById('uNewRole').value = role;
+  document.getElementById('uNewGroup').value = groupName;
+  document.getElementById('uNewTeam').value = teamName;
+  document.getElementById('uNewPassword').value = '';
+  createUserDialog.showModal();
+  const focusEl = document.getElementById(focusField) || document.getElementById('uNewUsername');
+  focusEl.focus();
 }
 
 /* ===== CUSTOMIZABLE SITE DISPLAY TEXT (PLAN 1 + PLAN 2) ===== */
@@ -852,7 +889,7 @@ function renderApp() {
   const b = state.bootstrap;
   if (!b) return;
   const { user, settings, members, tasks, notifications, announcements, links } = b;
-  const isManager = user.role === 'admin' || user.role === 'leader';
+  const isManager = user.role === 'admin' || user.role === 'group_leader' || user.role === 'leader';
   const isAdmin = user.role === 'admin';
 
   const txt = getEffectiveSiteText(settings);
@@ -860,10 +897,18 @@ function renderApp() {
   document.title = `${txt.deptName} — 個人化作業追蹤與通知`;
   document.getElementById('footerInfo').textContent = `${txt.deptName} · v${settings.version} · ${b.mode === 'server' ? '公司內網伺服器模式' : 'GitHub Pages 線上體驗模式'}`;
 
+  const roleTagCls =
+    user.role === 'admin'
+      ? 'tag-dept'
+      : user.role === 'group_leader'
+        ? 'tag-both'
+        : user.role === 'leader'
+          ? 'tag-team'
+          : 'tag-slate';
   document.getElementById('userPill').innerHTML =
     `<strong>${esc(user.displayName)}</strong>` +
     `<span class="user-group-label text-xs muted">${esc(orgLabel(user))}</span>` +
-    `<span class="tag ${user.role === 'admin' ? 'tag-dept' : user.role === 'leader' ? 'tag-team' : 'tag-slate'}">${roleLabel(user.role)}</span>`;
+    `<span class="tag ${roleTagCls}">${roleLabel(user.role)}</span>`;
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   const unreadEl = document.getElementById('notifUnreadBadge');
@@ -879,7 +924,7 @@ function renderApp() {
   document.getElementById('btnToggleTextEdit').classList.toggle('hidden', !isAdmin);
   if (!isAdmin && state.textEditMode) setTextEditMode(false);
 
-  // Populate Group & Team selects (僅管理員需要跨 Group／跨組別篩選；主管與同仁僅看自己組別)
+  // Populate Group & Team selects (僅管理員需要跨 Group／跨組別篩選；主管與同仁僅看自己所屬範圍)
   const groups = [...new Set(members.map((m) => m.groupName || '未分組'))];
   const teams = [...new Set(members.map((m) => m.teamName).filter(Boolean))];
 
@@ -906,11 +951,21 @@ function renderApp() {
   const mtgSel = document.getElementById('mTaskTargetGroup');
   const mttSel = document.getElementById('mTaskTargetTeam');
   if (user.role === 'leader') {
-    mtlSel.innerHTML = '<option value="team">團隊主管（僅限底下組員可見）</option>';
+    mtlSel.innerHTML = '<option value="team">Team Leader（僅限底下組員可見）</option>';
     mtgSel.innerHTML = `<option value="${esc(user.groupName)}">${esc(user.groupName)}（所屬 Group）</option>`;
     mttSel.innerHTML = user.teamName
       ? `<option value="${esc(user.teamName)}">${esc(user.teamName)}（所屬組別）</option>`
       : '<option value="all">全部組別</option>';
+    mttSel.disabled = false;
+  } else if (user.role === 'group_leader') {
+    const groupTeams = [...new Set(members.filter((m) => m.groupName === user.groupName && m.teamName).map((m) => m.teamName))];
+    mtlSel.innerHTML = '<option value="team">Group Leader（限所屬 Group 底下可見）</option>';
+    mtgSel.innerHTML = `<option value="${esc(user.groupName)}">${esc(user.groupName)}（所屬 Group）</option>`;
+    const prevMtt = mttSel.value || 'all';
+    mttSel.innerHTML =
+      '<option value="all">整個 Group（全部組別）</option>' +
+      groupTeams.map((tm) => `<option value="${esc(tm)}">${esc(tm)}</option>`).join('');
+    if (groupTeams.includes(prevMtt)) mttSel.value = prevMtt;
     mttSel.disabled = false;
   } else {
     const prevMtl = mtlSel.value || 'dept';
@@ -1377,95 +1432,166 @@ function renderManageTab({ forceSiteTextForm = false } = {}) {
     const isChart = state.orgViewMode === 'chart';
     document.getElementById('btnOrgViewChart').classList.toggle('active', isChart);
     document.getElementById('btnOrgViewTable').classList.toggle('active', !isChart);
-    document.getElementById('btnOrgExpandAll').classList.toggle('hidden', !isChart);
-    document.getElementById('btnOrgCollapseAll').classList.toggle('hidden', !isChart);
     document.getElementById('orgChartWrap').classList.toggle('hidden', !isChart);
     document.getElementById('adminUserTableWrap').classList.toggle('hidden', isChart);
 
-    // 建構階層組織資料（頂層管理員＋各 Group → 各組別 → 成員）
-    const rootAdmins = filteredUsers.filter((u) => u.role === 'admin');
-    const orgUsers = filteredUsers.filter((u) => u.role !== 'admin');
-    const groupTree = new Map();
-    for (const u of orgUsers) {
+    // 建構四層組織資料（部門長 admin → Group Leader → Team Leader → Member）
+    const rootAdmins = allUsers.filter((u) => u.role === 'admin');
+    const filteredNonAdmins = filteredUsers.filter((u) => u.role !== 'admin');
+    const allOrgGroupNames = [...new Set(allUsers.filter((u) => u.role !== 'admin').map((u) => u.groupName || '未分組'))];
+    const groupUsersMap = new Map();
+    for (const u of filteredNonAdmins) {
       const g = u.groupName || '未分組';
-      const tm = u.teamName || '未分組';
-      if (!groupTree.has(g)) groupTree.set(g, new Map());
-      if (!groupTree.get(g).has(tm)) groupTree.get(g).set(tm, []);
-      groupTree.get(g).get(tm).push(u);
+      if (!groupUsersMap.has(g)) groupUsersMap.set(g, []);
+      groupUsersMap.get(g).push(u);
     }
 
-    const totalTeams = [...groupTree.values()].reduce((acc, tmMap) => acc + tmMap.size, 0);
+    const totalTeams = new Set(allUsers.filter((u) => u.role !== 'admin' && u.teamName).map((u) => `${u.groupName}::${u.teamName}`)).size;
     document.getElementById('orgRosterSummaryText').textContent =
-      `共 ${groupTree.size} 個 Group、${totalTeams} 個組，合計 ${allUsers.length} 筆帳號（啟用中 ${totalActive} 人）｜點擊任一成員卡片即可編輯資料、組別或權限`;
+      `共 ${allOrgGroupNames.length} 個 Group、${totalTeams} 個 Team，合計 ${allUsers.length} 筆帳號（啟用中 ${totalActive} 人）｜點擊任一節點可編輯，點「＋」可隨時新增部門長、Group、Team 或 Member`;
     document.getElementById('adminUserCountHint').textContent = `顯示 ${filteredUsers.length} / ${allUsers.length} 人`;
 
-    const roleOrder = { admin: 0, leader: 1, member: 2 };
-    const sortMembers = (arr) =>
+    const sortByName = (arr) =>
       [...arr].sort((a, b) => {
         if (a.active !== b.active) return a.active ? -1 : 1;
-        const ra = roleOrder[a.role] ?? 9;
-        const rb = roleOrder[b.role] ?? 9;
-        if (ra !== rb) return ra - rb;
         return String(a.displayName).localeCompare(String(b.displayName), 'zh-Hant');
       });
 
-    const renderMemberCard = (u, extraCls = '') =>
-      `<button class="org-member-card ${extraCls} ${u.role === 'leader' ? 'is-leader' : u.role === 'admin' ? 'is-admin' : ''} ${u.active ? '' : 'is-inactive'}" data-edit-user="${esc(u.id)}" type="button">` +
-        `<div class="org-member-meta">` +
-          `<span class="org-member-name">${esc(u.displayName)}</span>` +
-          `<span class="org-member-sub mono">${esc(u.username)} · ${roleLabel(u.role)}${u.active ? '' : '（已停用）'}</span>` +
-        `</div>` +
-        `<span class="org-member-edit-hint">編輯</span>` +
-      `</button>`;
+    // 若使用者有篩選特定 Group 或搜尋關鍵字，自動顯示符合的 Group；否則依上方 Group 分頁焦點顯示
+    const hasFilter = Boolean(uq || state.adminUserGroup !== 'all' || state.adminUserTeam !== 'all');
+    if (state.selectedOrgGroup !== 'all' && !allOrgGroupNames.includes(state.selectedOrgGroup)) {
+      state.selectedOrgGroup = allOrgGroupNames[0] || 'all';
+    }
+    const groupsToRender = hasFilter
+      ? [...groupUsersMap.keys()]
+      : state.selectedOrgGroup === 'all'
+        ? allOrgGroupNames
+        : [state.selectedOrgGroup].filter(Boolean);
 
-    const autoExpand = Boolean(uq || state.adminUserGroup !== 'all' || state.adminUserTeam !== 'all');
     const deptTitle = getEffectiveSiteText(state.bootstrap.settings).deptName || '技術部';
-    const groupBranchesHtml = [...groupTree.entries()]
-      .map(([gName, teamMap]) => {
-        const gCount = [...teamMap.values()].reduce((acc, arr) => acc + arr.length, 0);
-        const isOpen = autoExpand || state.expandedOrgGroups.has(gName);
-        const teamsHtml = [...teamMap.entries()]
-          .map(([tName, list]) => {
-            const sorted = sortMembers(list);
-            return (
-              `<div class="org-team-node">` +
-                `<div class="org-team-head">` +
-                  `<div><strong class="text-sm">${esc(tName)}</strong> <span class="text-xs muted mono">(${sorted.length}人)</span></div>` +
-                  `<button class="btn btn-xs" data-prefill-org-group="${esc(gName)}" data-prefill-org-team="${esc(tName === '未分組' ? '' : tName)}" type="button">＋新增</button>` +
-                `</div>` +
-                `<div class="org-member-list">${sorted.map((u) => renderMemberCard(u)).join('')}</div>` +
-              `</div>`
-            );
-          })
-          .join('');
+    const renderGroupTreeHtml = (gName) => {
+      const gUsers = groupUsersMap.get(gName) || [];
+      const groupLeaders = sortByName(gUsers.filter((u) => u.role === 'group_leader'));
+      const teamMap = new Map();
+      for (const u of gUsers) {
+        if (u.role === 'group_leader') continue;
+        const tm = u.teamName || '未分組';
+        if (!teamMap.has(tm)) teamMap.set(tm, { leaders: [], members: [] });
+        if (u.role === 'leader') teamMap.get(tm).leaders.push(u);
+        else teamMap.get(tm).members.push(u);
+      }
 
-        return (
-          `<div class="org-group-node">` +
-            `<div class="org-group-head">` +
-              `<button class="org-group-toggle" data-toggle-org-group="${esc(gName)}" type="button" aria-expanded="${isOpen ? 'true' : 'false'}">` +
-                `<span>${isOpen ? '▾' : '▸'} ${esc(gName)}</span>` +
-                `<span class="tag tag-dept">${teamMap.size} 組 · ${gCount} 人</span>` +
-              `</button>` +
-              `<button class="btn btn-xs" data-prefill-org-group="${esc(gName)}" data-prefill-org-team="" type="button">＋新增至此 Group</button>` +
-            `</div>` +
-            (isOpen ? `<div class="org-group-body"><div class="org-team-grid">${teamsHtml}</div></div>` : '') +
-          `</div>`
-        );
-      })
-      .join('');
+      const deptAdminsHtml =
+        sortByName(rootAdmins)
+          .map(
+            (u) =>
+              `<button class="org-node-chip ${u.active ? '' : 'is-inactive'}" data-edit-user="${esc(u.id)}" type="button" title="點擊編輯部門長">` +
+                `${esc(u.displayName)}` +
+              `</button>`
+          )
+          .join('') +
+        `<button class="org-node-chip org-node-chip--add" data-quick-add-role="admin" data-quick-add-group="${esc(deptTitle)}本部" data-quick-add-team="管理室" type="button">＋ 新增部門長</button>`;
 
-    document.getElementById('orgChartWrap').innerHTML = filteredUsers.length
-      ? `<div class="org-root-box">` +
-          `<div class="org-root-head">` +
-            `<div class="org-root-title">${esc(deptTitle)}（組織圖頂層）</div>` +
-            `<span class="tag tag-dept">篩選顯示 ${filteredUsers.length} 人 · 啟用中 ${totalActive} 人</span>` +
+      const glHtml =
+        groupLeaders
+          .map(
+            (u) =>
+              `<button class="org-node-chip ${u.active ? '' : 'is-inactive'}" data-edit-user="${esc(u.id)}" type="button" title="點擊編輯 Group Leader">` +
+                `${esc(u.displayName)} <span class="mono">(${esc(u.username)})</span>` +
+              `</button>`
+          )
+          .join('') +
+        `<button class="org-node-chip org-node-chip--add" data-quick-add-role="group_leader" data-quick-add-group="${esc(gName)}" data-quick-add-team="" type="button">＋ 新增 Group Leader</button>`;
+
+      const teamColsHtml = [...teamMap.entries()]
+        .map(([tName, bucket]) => {
+          const leaders = sortByName(bucket.leaders);
+          const teamMembers = sortByName(bucket.members);
+          const tlHtml = leaders.length
+            ? leaders
+                .map(
+                  (u) =>
+                    `<button class="org-tl-btn ${u.active ? '' : 'is-inactive'}" data-edit-user="${esc(u.id)}" type="button" title="點擊編輯 Team Leader">` +
+                      `<span>${esc(u.displayName)}</span>` +
+                      `<span class="org-member-sub mono">Team Leader · ${esc(u.username)}</span>` +
+                    `</button>`
+                )
+                .join('')
+            : `<button class="org-tl-btn org-tl-btn--add" data-quick-add-role="leader" data-quick-add-group="${esc(gName)}" data-quick-add-team="${esc(tName === '未分組' ? '' : tName)}" type="button">＋ 指派 Team Leader</button>`;
+
+          const membersHtml =
+            teamMembers
+              .map(
+                (u) =>
+                  `<div class="org-member-item">` +
+                    `<button class="org-member-card ${u.active ? '' : 'is-inactive'}" data-edit-user="${esc(u.id)}" type="button" title="點擊編輯成員">` +
+                      `<span class="org-member-name">${esc(u.displayName)}</span>` +
+                      `<span class="org-member-sub mono">${esc(u.username)}${u.active ? '' : '（已停用）'}</span>` +
+                    `</button>` +
+                  `</div>`
+              )
+              .join('') +
+            `<div class="org-member-item">` +
+              `<button class="org-member-card org-member-card--add" data-quick-add-role="member" data-quick-add-group="${esc(gName)}" data-quick-add-team="${esc(tName === '未分組' ? '' : tName)}" type="button">＋ 新增 Member</button>` +
+            `</div>`;
+
+          return (
+            `<div class="org-team-col">` +
+              `<div class="org-team-leader-box">` +
+                `<div class="org-team-name-tag">${esc(tName)}（${leaders.length + teamMembers.length}人）</div>` +
+                tlHtml +
+              `</div>` +
+              `<div class="org-member-spine">${membersHtml}</div>` +
+            `</div>`
+          );
+        })
+        .join('');
+
+      const addTeamColHtml =
+        `<div class="org-team-col org-team-col--add">` +
+          `<div class="org-team-leader-box">` +
+            `<button class="org-add-team-btn" data-quick-add-role="leader" data-quick-add-group="${esc(gName)}" data-quick-add-team="" data-quick-add-mode="team" type="button">＋ 新增 Team<br><span class="text-xs muted">建立新組與 Team Leader</span></button>` +
           `</div>` +
-          (rootAdmins.length
-            ? `<div class="org-root-members">${sortMembers(rootAdmins).map((u) => renderMemberCard(u, 'is-admin')).join('')}</div>`
-            : '') +
-        `</div>` +
-        (groupBranchesHtml ? `<div class="org-trunk"></div><div class="org-group-list">${groupBranchesHtml}</div>` : '')
-      : '<div class="empty-state">目前篩選條件下沒有符合的部門成員。</div>';
+        `</div>`;
+
+      return (
+        `<div class="org-tree-canvas">` +
+          `<div class="org-tree-inner">` +
+            `<div class="org-tier-box org-tier-box--dept">` +
+              `<div class="org-tier-label">部門長</div>` +
+              `<div class="org-tier-sub">${esc(deptTitle)}</div>` +
+              `<div class="org-tier-people">${deptAdminsHtml}</div>` +
+            `</div>` +
+            `<div class="org-v-stem"></div>` +
+            `<div class="org-tier-box org-tier-box--group">` +
+              `<div class="org-tier-label">Group Leader</div>` +
+              `<div class="org-tier-sub">${esc(gName)}（${teamMap.size} 個 Team · ${gUsers.length} 人）</div>` +
+              `<div class="org-tier-people">${glHtml}</div>` +
+            `</div>` +
+            `<div class="org-v-stem"></div>` +
+            `<div class="org-teams-row">${teamColsHtml}${addTeamColHtml}</div>` +
+          `</div>` +
+        `</div>`
+      );
+    };
+
+    const groupTabsHtml =
+      `<div class="org-group-tabs">` +
+        allOrgGroupNames
+          .map((gName) => {
+            const cnt = allUsers.filter((u) => u.role !== 'admin' && (u.groupName || '未分組') === gName).length;
+            const active = !hasFilter && state.selectedOrgGroup === gName;
+            return `<button class="org-group-tab ${active ? 'active' : ''}" data-select-org-group="${esc(gName)}" type="button">${esc(gName)} (${cnt})</button>`;
+          })
+          .join('') +
+        `<button class="org-group-tab ${!hasFilter && state.selectedOrgGroup === 'all' ? 'active' : ''}" data-select-org-group="all" type="button">檢視全部 Group</button>` +
+      `</div>`;
+
+    document.getElementById('orgChartWrap').innerHTML =
+      groupTabsHtml +
+      (groupsToRender.length
+        ? `<div class="org-multi-group-stack">${groupsToRender.map((g) => renderGroupTreeHtml(g)).join('')}</div>`
+        : '<div class="empty-state">目前篩選條件下沒有符合的部門成員。</div>');
 
     document.getElementById('adminUserTbody').innerHTML = filteredUsers.length
       ? filteredUsers
@@ -1987,26 +2113,58 @@ document.getElementById('btnSaveManageLink').addEventListener('click', async (e)
   });
 });
 
-document.getElementById('btnCreateUser').addEventListener('click', async (e) => {
-  await withBusyButton(e.currentTarget, '建立中…', async () => {
+document.getElementById('btnCloseCreateUser').addEventListener('click', () => createUserDialog.close());
+document.getElementById('btnCancelCreateUser').addEventListener('click', () => createUserDialog.close());
+document.getElementById('createUserForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const groupName = document.getElementById('uNewGroup').value.trim() || '未分組';
+  const teamName = document.getElementById('uNewTeam').value.trim();
+  const role = document.getElementById('uNewRole').value;
+  const saveBtn = document.getElementById('btnCreateUser');
+  await withBusyButton(saveBtn, '建立中…', async () => {
     try {
       state.bootstrap = await api.createUser({
         username: document.getElementById('uNewUsername').value.trim(),
         displayName: document.getElementById('uNewName').value.trim(),
-        groupName: document.getElementById('uNewGroup').value.trim() || '未分組',
-        teamName: document.getElementById('uNewTeam').value.trim(),
-        role: document.getElementById('uNewRole').value,
+        groupName,
+        teamName,
+        role,
         password: document.getElementById('uNewPassword').value,
       });
-      document.getElementById('uNewUsername').value = '';
-      document.getElementById('uNewName').value = '';
-      document.getElementById('uNewTeam').value = '';
-      document.getElementById('uNewPassword').value = '';
+      if (role !== 'admin') {
+        state.selectedOrgGroup = groupName;
+        state.adminUserGroup = 'all';
+        state.adminUserTeam = 'all';
+        state.adminUserSearch = '';
+        document.getElementById('adminUserSearch').value = '';
+      }
+      createUserDialog.close();
       renderApp();
-      showToast('已建立新內網帳號！');
+      showToast('已建立成員並立即更新組織圖！');
     } catch (err) {
       showToast(err.message);
     }
+  });
+});
+
+document.getElementById('btnOpenCreateUser').addEventListener('click', () => {
+  const defaultGroup = state.selectedOrgGroup !== 'all' ? state.selectedOrgGroup : '技術group 1';
+  openCreateUserModal({
+    groupName: defaultGroup,
+    role: 'member',
+    title: '新增部門成員',
+    hint: '可選擇任意層級（Member / Team Leader / Group Leader / 部門長），並自由輸入既有或全新 Group／Team。',
+  });
+});
+
+document.getElementById('btnOrgQuickAddGroup').addEventListener('click', () => {
+  openCreateUserModal({
+    groupName: '',
+    teamName: '',
+    role: 'group_leader',
+    title: '新增 Group（建立新群組與 Group Leader）',
+    hint: '請在「所屬 Group」輸入新群組名稱（例如：技術group 7），並填寫首位 Group Leader 資料，送出後組織圖會自動新增該 Group！',
+    focusField: 'uNewGroup',
   });
 });
 
@@ -2040,39 +2198,66 @@ document.getElementById('btnOrgViewTable').addEventListener('click', () => {
   if (state.bootstrap) renderManageTab();
 });
 
-document.getElementById('btnOrgExpandAll').addEventListener('click', () => {
-  const allUsers = state.bootstrap?.allUsers || [];
-  for (const u of allUsers) {
-    if (u.role !== 'admin') state.expandedOrgGroups.add(u.groupName || '未分組');
-  }
-  if (state.bootstrap) renderManageTab();
-});
-
-document.getElementById('btnOrgCollapseAll').addEventListener('click', () => {
-  state.expandedOrgGroups.clear();
-  if (state.bootstrap) renderManageTab();
-});
-
 document.getElementById('orgChartWrap').addEventListener('click', (e) => {
-  const toggleBtn = e.target.closest('[data-toggle-org-group]');
-  if (toggleBtn) {
-    const g = toggleBtn.dataset.toggleOrgGroup;
-    if (state.expandedOrgGroups.has(g)) state.expandedOrgGroups.delete(g);
-    else state.expandedOrgGroups.add(g);
+  const tabBtn = e.target.closest('[data-select-org-group]');
+  if (tabBtn) {
+    state.selectedOrgGroup = tabBtn.dataset.selectOrgGroup;
+    state.adminUserGroup = 'all';
+    state.adminUserTeam = 'all';
+    state.adminUserSearch = '';
+    document.getElementById('adminUserSearch').value = '';
     if (state.bootstrap) renderManageTab();
     return;
   }
 
-  const prefillBtn = e.target.closest('[data-prefill-org-group]');
-  if (prefillBtn) {
-    const g = prefillBtn.dataset.prefillOrgGroup || '';
-    const tm = prefillBtn.dataset.prefillOrgTeam || '';
-    document.getElementById('uNewGroup').value = g;
-    document.getElementById('uNewTeam').value = tm;
-    const unameEl = document.getElementById('uNewUsername');
-    unameEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    unameEl.focus();
-    showToast(`已預填「${g}${tm ? ` / ${tm}` : ''}」，請輸入帳號與姓名建立新成員`);
+  const addBtn = e.target.closest('[data-quick-add-role]');
+  if (addBtn) {
+    const role = addBtn.dataset.quickAddRole || 'member';
+    const groupName = addBtn.dataset.quickAddGroup || '';
+    const teamName = addBtn.dataset.quickAddTeam || '';
+    const mode = addBtn.dataset.quickAddMode || '';
+    if (mode === 'team') {
+      openCreateUserModal({
+        groupName,
+        teamName: '',
+        role: 'leader',
+        title: `於「${groupName}」新增 Team 與 Team Leader`,
+        hint: '請輸入新組別名稱（例如：第6組）與該組 Team Leader 資料，建立後會自動在組織圖多出一個 Team 欄位。',
+        focusField: 'uNewTeam',
+      });
+    } else if (role === 'admin') {
+      openCreateUserModal({
+        groupName,
+        teamName,
+        role: 'admin',
+        title: '新增部門長（管理員）',
+        hint: '建立新的部門長／系統管理員帳號，將顯示於組織圖最頂層。',
+      });
+    } else if (role === 'group_leader') {
+      openCreateUserModal({
+        groupName,
+        teamName: '',
+        role: 'group_leader',
+        title: `於「${groupName}」新增 Group Leader`,
+        hint: `建立「${groupName}」的 Group Leader，統管該 Group 底下所有 Team。`,
+      });
+    } else if (role === 'leader') {
+      openCreateUserModal({
+        groupName,
+        teamName,
+        role: 'leader',
+        title: `指派「${groupName} / ${teamName}」Team Leader`,
+        hint: `建立「${groupName} / ${teamName}」的 Team Leader。`,
+      });
+    } else {
+      openCreateUserModal({
+        groupName,
+        teamName,
+        role: 'member',
+        title: `於「${groupName} / ${teamName}」新增 Member`,
+        hint: `新成員將直接掛載於「${groupName} / ${teamName}」的垂直樹幹下方。`,
+      });
+    }
     return;
   }
 
@@ -2126,7 +2311,7 @@ document.getElementById('editUserForm').addEventListener('submit', async (e) => 
   await withBusyButton(saveBtn, '儲存中…', async () => {
     try {
       state.bootstrap = await api.updateUser(uid, payload);
-      state.expandedOrgGroups.add(payload.groupName);
+      if (payload.role !== 'admin') state.selectedOrgGroup = payload.groupName;
       editUserDialog.close();
       renderApp();
       showToast('已更新部門成員資料！');

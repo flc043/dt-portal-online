@@ -21,7 +21,7 @@
   const { SCHEMA: SITE_TEXT_SCHEMA, DEFAULT_TEXT: DEFAULT_SITE_TEXT } = globalThis.DTPortalSiteText;
 
   // 【可修改】離線體驗模式的 localStorage 鍵名（變更資料結構時建議升版）
-  const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_9';
+  const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v1_10';
   const DEMO_SESSION_KEY = 'dt_portal_online_demo_uid_v1';
   // 當瀏覽器於 file:// 模式下限制 storage 讀寫時，自動退回記憶體暫存確保不報錯
   let memoryDemoDb = null;
@@ -86,7 +86,7 @@
     return {
       settings: {
         ...DEFAULT_SITE_TEXT,
-        version: '1.9.0',
+        version: '1.10.0',
       },
       users,
       tasks: [
@@ -204,10 +204,17 @@
     return (tGroup === 'all' || u.groupName === tGroup) && (tTeam === 'all' || u.teamName === tTeam);
   }
 
+  const VALID_DEMO_ROLES = ['admin', 'group_leader', 'leader', 'member'];
+  const isDemoManager = (u) => Boolean(u && (u.role === 'admin' || u.role === 'group_leader' || u.role === 'leader'));
+
   function isDemoSubordinateOf(manager, targetUser) {
     if (!manager || !targetUser) return false;
     if (targetUser.id === manager.id) return false;
     if (manager.role === 'admin') return targetUser.role !== 'admin';
+    if (manager.role === 'group_leader') {
+      if (targetUser.role !== 'leader' && targetUser.role !== 'member') return false;
+      return targetUser.groupName === manager.groupName;
+    }
     if (manager.role !== 'leader') return false;
     if (targetUser.role !== 'member') return false;
     if (targetUser.groupName !== manager.groupName) return false;
@@ -253,7 +260,7 @@
       mode: 'demo',
       user: pubUser,
       csrfToken: 'demo',
-      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}), version: '1.9.0' },
+      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}), version: '1.10.0' },
       members: activeMembers,
       tasks,
       notifications: db.notifications.filter(
@@ -461,14 +468,14 @@
     const task = db.tasks.find((t) => t.id === taskId);
     const targetUser = db.users.find((u) => u.id === userId);
     if (!me || !task) throw new Error('找不到作業');
-    if (me.role !== 'admin' && me.role !== 'leader') throw new Error('權限不足：僅限管理員或團隊主管操作');
+    if (!isDemoManager(me)) throw new Error('權限不足：僅限部門長、Group Leader 或 Team Leader 操作');
     if (!canDemoUserViewTask(me, task)) throw new Error('權限不足：無法審核非所屬層級或組別的作業');
     if (!targetUser) throw new Error('找不到該成員');
     if (userId === me.id && me.role !== 'admin') {
-      throw new Error('不可自行審核自己的作業（球員兼裁判），請由更高層級管理員審核');
+      throw new Error('不可自行審核自己的作業（球員兼裁判），請由更高層級主管審核');
     }
-    if (me.role === 'leader' && !isDemoSubordinateOf(me, targetUser)) {
-      throw new Error('團隊主管僅可審核所屬組別的一般同仁');
+    if (me.role !== 'admin' && !isDemoSubordinateOf(me, targetUser)) {
+      throw new Error('權限不足：僅可審核自己直屬底下的成員');
     }
     if (!isUserInDemoTaskScope(targetUser, task)) throw new Error('該成員不在此作業的適用範圍內');
     const now = nowTimestamp();
@@ -503,7 +510,7 @@
     const me = db.users.find((u) => u.id === meId && u.active);
     const task = db.tasks.find((t) => t.id === taskId);
     if (!me || !task) throw new Error('找不到作業');
-    if (me.role !== 'admin' && me.role !== 'leader') throw new Error('權限不足：僅限管理員或團隊主管操作');
+    if (!isDemoManager(me)) throw new Error('權限不足：僅限部門長、Group Leader 或 Team Leader 操作');
     if (!canDemoUserViewTask(me, task)) throw new Error('權限不足：無法催繳非所屬層級或組別的作業');
     const confirmedSet = new Set(task.submissions.filter((s) => s.status === 'confirmed').map((s) => s.userId));
     const targets = db.users.filter(
@@ -531,14 +538,19 @@
     const db = loadDemoDb();
     const meId = getSessionUid();
     const me = db.users.find((u) => u.id === meId && u.active);
-    if (!me || (me.role !== 'admin' && me.role !== 'leader')) throw new Error('權限不足');
+    if (!isDemoManager(me)) throw new Error('權限不足');
     const id = uid('t');
     const now = nowTimestamp();
     const taskType = payload.taskType === 'once' ? 'once' : 'routine';
     const cycle = String(payload.cycle || '').trim() || (taskType === 'once' ? '單次' : '每月');
-    const trackerLevel = me.role === 'leader' ? 'team' : (payload.trackerLevel || 'dept');
-    const targetGroup = me.role === 'leader' ? me.groupName : (payload.targetGroup || 'all');
-    const targetTeam = me.role === 'leader' ? (me.teamName || 'all') : (targetGroup === 'all' ? 'all' : (payload.targetTeam || 'all'));
+    const trackerLevel = me.role === 'leader' || me.role === 'group_leader' ? 'team' : (payload.trackerLevel || 'dept');
+    const targetGroup = me.role === 'leader' || me.role === 'group_leader' ? me.groupName : (payload.targetGroup || 'all');
+    const targetTeam =
+      me.role === 'leader'
+        ? (me.teamName || 'all')
+        : me.role === 'group_leader'
+          ? (payload.targetTeam || 'all')
+          : (targetGroup === 'all' ? 'all' : (payload.targetTeam || 'all'));
     db.tasks.unshift({ ...payload, id, taskType, cycle, trackerLevel, targetGroup, targetTeam, linkUrl: cleanLink, trackMissing: true, createdBy: me.id, createdAt: now, updatedAt: '', updatedBy: '', submissions: [] });
     for (const u of db.users) {
       if (u.active && u.id !== me.id && (targetGroup === 'all' || u.groupName === targetGroup) && (targetTeam === 'all' || u.teamName === targetTeam)) {
@@ -610,7 +622,7 @@
     }
     const db = loadDemoDb();
     const me = db.users.find((u) => u.id === getSessionUid());
-    if (!me || (me.role !== 'admin' && me.role !== 'leader')) throw new Error('權限不足');
+    if (!isDemoManager(me)) throw new Error('權限不足');
     db.announcements.unshift({ id: uid('a'), ...payload, author: me?.displayName || '管理員', date: todayDate(), updatedAt: '', updatedBy: '' });
     saveDemoDb(db);
     return buildDemoBootstrap(db, me.id);
@@ -661,7 +673,7 @@
     }
     const db = loadDemoDb();
     const me = db.users.find((u) => u.id === getSessionUid());
-    if (!me || (me.role !== 'admin' && me.role !== 'leader')) throw new Error('權限不足');
+    if (!isDemoManager(me)) throw new Error('權限不足');
     db.links.push({ id: uid('l'), ...payload, url: valid, updatedAt: '', updatedBy: '' });
     saveDemoDb(db);
     return buildDemoBootstrap(db, getSessionUid());
@@ -717,7 +729,7 @@
     if (db.users.some((u) => u.username === username)) throw new Error('此登入帳號已存在');
     db.users.push({
       id: uid('u'), username, displayName: payload.displayName, groupName: payload.groupName || '未分組',
-      teamName: payload.teamName || '', email: '', role: payload.role || 'member', demoPass: payload.password, active: true,
+      teamName: payload.teamName || '', email: '', role: VALID_DEMO_ROLES.includes(payload.role) ? payload.role : 'member', demoPass: payload.password, active: true,
       notifyPopup: true, notifyDesktop: true, remindDays: 3, createdAt: nowTimestamp(),
     });
     saveDemoDb(db);
@@ -740,7 +752,7 @@
     const u = db.users.find((x) => x.id === userId);
     if (!u) throw new Error('找不到該帳號');
 
-    const nextRole = ['admin', 'leader', 'member'].includes(payload.role) ? payload.role : u.role;
+    const nextRole = VALID_DEMO_ROLES.includes(payload.role) ? payload.role : u.role;
     const nextActive = payload.active !== undefined ? Boolean(payload.active) : u.active;
     if (u.role === 'admin' && (nextRole !== 'admin' || !nextActive)) {
       const otherAdmins = db.users.filter((x) => x.role === 'admin' && x.active && x.id !== userId).length;
