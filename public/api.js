@@ -21,7 +21,7 @@
   const { SCHEMA: SITE_TEXT_SCHEMA, DEFAULT_TEXT: DEFAULT_SITE_TEXT } = globalThis.DTPortalSiteText;
 
   // 【可修改】離線體驗模式的 localStorage 鍵名（變更資料結構時建議升版）
-  const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v2_1';
+  const DEMO_STORAGE_KEY = 'dt_portal_online_demo_v2_3';
   const DEMO_SESSION_KEY = 'dt_portal_online_demo_uid_v1';
   // 當瀏覽器於 file:// 模式下限制 storage 讀寫時，自動退回記憶體暫存確保不報錯
   let memoryDemoDb = null;
@@ -87,7 +87,7 @@
     return {
       settings: {
         ...DEFAULT_SITE_TEXT,
-        version: '2.2.0',
+        version: '2.3.0',
       },
       users,
       tasks: [
@@ -97,7 +97,7 @@
           submissions: [
             { userId: 'u_admin', status: 'confirmed', note: '已確認', rejectReason: '', submittedAt: now },
             { userId: 'u_wang', status: 'confirmed', note: '技術group 1 第1組工時已核對', rejectReason: '', submittedAt: now },
-            { userId: 'u_chen', status: 'pending', note: '已完成核對，請審核', rejectReason: '', submittedAt: now },
+            { userId: 'u_chen', status: 'confirmed', note: '已完成核對', rejectReason: '', submittedAt: now },
             { userId: 'u_wu', status: 'confirmed', note: 'OK', rejectReason: '', submittedAt: now },
           ],
         },
@@ -107,14 +107,13 @@
           submissions: [
             { userId: 'u_admin', status: 'confirmed', note: '測驗 100 分', rejectReason: '', submittedAt: now },
             { userId: 'u_wang', status: 'confirmed', note: '完成編號 #A8821', rejectReason: '', submittedAt: now },
-            { userId: 'u_chang', status: 'rejected', note: '已補考', rejectReason: '截圖未包含個人工號，請重新確認並回報', submittedAt: now },
           ],
         },
         {
           id: 't03', title: '技術group 1 第1組每週工作週報', desc: '於共用週報區填寫本週進度與下週重點', taskType: 'routine', cycle: '每週',
           trackerLevel: 'team', targetGroup: '技術group 1', targetTeam: '第1組', dueDate: nowTimestamp(42), linkUrl: '', trackMissing: true, createdBy: 'u_wang', createdAt: now, updatedAt: '', updatedBy: '',
           submissions: [
-            { userId: 'u_chen', status: 'pending', note: '已上傳至週報夾', rejectReason: '', submittedAt: now },
+            { userId: 'u_chen', status: 'confirmed', note: '已上傳至週報夾', rejectReason: '', submittedAt: now },
           ],
         },
         {
@@ -132,12 +131,10 @@
       ],
       notifications: [
         { id: 'n01', userId: 'u_lee', type: 'chase', title: '主管催繳提醒：年底資訊安全宣導測驗', body: '此項單次作業已超過截止時間，請盡速完成並於系統點選「回報已繳交」。', taskId: 't02', isRead: false, createdAt: now },
-        { id: 'n02', userId: 'u_chang', type: 'rejected', title: '作業退回重交：年底資訊安全宣導測驗', body: '退回原因：截圖未包含個人工號，請重新確認並回報。', taskId: 't02', isRead: false, createdAt: now },
-        { id: 'n03', userId: 'u_admin', type: 'review', title: '待審核通知：1 筆同仁已回報繳交', body: '陳大華（每月工時表核對）已回報完成，等待審核。', taskId: 't01', isRead: false, createdAt: now },
       ],
       announcements: [
-        { id: 'a01', title: '技術部作業平台啟用說明', content: '即日起請使用個人帳號登入，系統將自動追蹤個人待辦作業，並在到期前自動跳出通知提醒。', category: '重要', pinned: true, author: '技術部行政窗口', date: todayDate(), updatedAt: '', updatedBy: '' },
-        { id: 'a02', title: '部門週會簡報格式更新', content: '自本週起統一使用新版週報公版，請各 Group 與各組於每週五前完成回報。', category: '例行', pinned: false, author: '部門主管', date: todayDate(), updatedAt: '', updatedBy: '' },
+        { id: 'a01', title: '技術部作業平台啟用說明', content: '即日起請使用個人帳號登入，系統將自動追蹤個人待辦作業，並在到期前自動跳出通知提醒。', category: '重要', pinned: true, linkUrl: 'https://portal.example.local/guide', author: '技術部行政窗口', date: todayDate(), updatedAt: '', updatedBy: '' },
+        { id: 'a02', title: '部門週會簡報格式更新', content: '自本週起統一使用新版週報公版，請各 Group 與各組於每週五前完成回報。', category: '例行', pinned: false, linkUrl: '', author: '部門主管', date: todayDate(), updatedAt: '', updatedBy: '' },
       ],
       links: [
         { id: 'l01', title: '部門共用檔案入口', subtitle: '共用檔案伺服器（點此複製路徑）', type: 'folder', url: '\\\\fileserver\\技術部\\共用資料夾', updatedAt: '', updatedBy: '' },
@@ -156,8 +153,6 @@
         { itemType: 'announcement', itemId: 'a01', userId: 'u_admin', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
         { itemType: 'announcement', itemId: 'a01', userId: 'u_wang', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
         { itemType: 'announcement', itemId: 'a01', userId: 'u_wu', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
-        { itemType: 'link', itemId: 'l01', userId: 'u_admin', firstViewedAt: now, lastViewedAt: now, viewCount: 3 },
-        { itemType: 'link', itemId: 'l01', userId: 'u_wang', firstViewedAt: now, lastViewedAt: now, viewCount: 1 },
       ],
     };
   }
@@ -199,6 +194,7 @@
   // 以下三個函式與後端 server/routes.mjs 的權限／可見隔離規則保持 100% 同步
   function isUserInDemoTaskScope(u, t) {
     if (!u || !t) return false;
+    if (u.role === 'dept_head') return false;
     if (t.trackerLevel === 'team' && t.createdBy && u.id === t.createdBy) return false;
     const tGroup = t.targetGroup || 'all';
     const tTeam = t.targetTeam || 'all';
@@ -217,6 +213,7 @@
   function isDemoSubordinateOf(manager, targetUser) {
     if (!manager || !targetUser) return false;
     if (targetUser.id === manager.id) return false;
+    if (targetUser.role === 'dept_head') return false;
     if (isDemoWebAdmin(manager)) return !isDemoWebAdmin(targetUser);
     if (manager.role === 'dept_head') return targetUser.role !== 'dept_head';
     if (manager.role === 'group_leader') {
@@ -233,6 +230,7 @@
   function canDemoUserViewTask(u, t) {
     if (!u || !t) return false;
     if (t.createdBy === u.id) return true;
+    if (u.role === 'dept_head') return true;
     return isUserInDemoTaskScope(u, t);
   }
 
@@ -242,7 +240,7 @@
     if (!rawUser) return null;
     const pubUser = stripDemoUser(rawUser);
     const activeMembers = db.users.filter((u) => u.active).map(stripDemoUser);
-    const activeIdSet = new Set(activeMembers.map((m) => m.id));
+    const trackableViewUserIds = new Set(activeMembers.filter((m) => m.role !== 'dept_head').map((m) => m.id));
     const myDoneTaskIds = new Set();
     for (const t of db.tasks) {
       const mySub = (t.submissions || []).find((s) => s.userId === rawUser.id);
@@ -262,22 +260,32 @@
           applicableUserIds: activeMembers.filter((u) => isUserInDemoTaskScope(u, t)).map((u) => u.id),
         };
       });
+    const announcements = (db.announcements || []).map((a) => {
+      const safeLink = a.linkUrl ? sanitizeUrl(a.linkUrl) : '';
+      return {
+        ...a,
+        linkUrl: safeLink && safeLink !== '#' ? safeLink : '',
+      };
+    });
     const visibleTaskIds = new Set(tasks.map((t) => t.id));
     const actionableNotifTypes = new Set(['new_task', 'chase', 'rejected', 'reminder']);
     const payload = {
       mode: 'demo',
       user: pubUser,
       csrfToken: 'demo',
-      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}), version: '2.2.0' },
+      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}), version: '2.3.0' },
       members: activeMembers,
       tasks,
       notifications: db.notifications.filter(
         (n) => n.userId === rawUser.id && !(n.taskId && actionableNotifTypes.has(n.type) && myDoneTaskIds.has(n.taskId))
       ),
-      announcements: db.announcements,
+      announcements,
       links: db.links,
       views: (db.views || []).filter(
-        (v) => activeIdSet.has(v.userId) && (v.itemType !== 'task' || visibleTaskIds.has(v.itemId))
+        (v) =>
+          v.itemType !== 'link' &&
+          trackableViewUserIds.has(v.userId) &&
+          (v.itemType !== 'task' || visibleTaskIds.has(v.itemId))
       ),
     };
     if (isDemoWebAdmin(rawUser)) {
@@ -398,14 +406,15 @@
   }
 
   async recordView(itemType, itemId) {
+    if (itemType === 'link') return null;
     if (this.mode === 'server') {
       const res = await this.serverFetch('/api/views', { method: 'POST', body: { itemType, itemId } });
-      return res.view;
+      return res.view || null;
     }
     const db = loadDemoDb();
     const meId = getSessionUid();
     const me = db.users.find((u) => u.id === meId && u.active);
-    if (!me) return null;
+    if (!me || me.role === 'dept_head') return null;
     if (itemType === 'task') {
       const task = db.tasks.find((t) => t.id === itemId);
       if (!task || !canDemoUserViewTask(me, task)) throw new Error('權限不足：無法檢視非所屬層級或組別的作業');
@@ -434,32 +443,20 @@
     const me = db.users.find((u) => u.id === meId && u.active);
     const task = db.tasks.find((t) => t.id === taskId);
     if (!me || !task) throw new Error('找不到作業');
-    if (!isUserInDemoTaskScope(me, task)) throw new Error('此作業不屬於你的所屬組別');
+    if (!isUserInDemoTaskScope(me, task)) throw new Error('此作業不屬於你的所屬組別或受派對象');
     const now = nowTimestamp();
     task.submissions = task.submissions.filter((s) => s.userId !== me.id);
-    task.submissions.push({ userId: me.id, status: 'pending', note: String(note || '').trim(), rejectReason: '', submittedAt: now });
+    task.submissions.push({ userId: me.id, status: 'confirmed', note: String(note || '').trim(), rejectReason: '', submittedAt: now });
     // 個人通知自動消除：回報完成即刪除自己對此作業的未完成提醒通知
     const clearTypes = new Set(['new_task', 'chase', 'rejected', 'reminder']);
     db.notifications = db.notifications.filter(
       (n) => !(n.userId === me.id && n.taskId === taskId && clearTypes.has(n.type))
     );
-    if (!Array.isArray(db.views)) db.views = [];
-    const existingView = db.views.find((v) => v.itemType === 'task' && v.itemId === taskId && v.userId === me.id);
-    if (existingView) existingView.lastViewedAt = now;
-    else db.views.unshift({ itemType: 'task', itemId: taskId, userId: me.id, firstViewedAt: now, lastViewedAt: now, viewCount: 1 });
-    for (const r of db.users) {
-      if (r.active && isDemoSubordinateOf(r, me) && canDemoUserViewTask(r, task)) {
-        db.notifications.unshift({
-          id: uid('n'),
-          userId: r.id,
-          type: 'review',
-          title: `待審核回報：${task.title}`,
-          body: `${me.displayName}（${me.groupName}${me.teamName ? ` / ${me.teamName}` : ''}）已回報完成。`,
-          taskId,
-          isRead: false,
-          createdAt: now,
-        });
-      }
+    if (me.role !== 'dept_head') {
+      if (!Array.isArray(db.views)) db.views = [];
+      const existingView = db.views.find((v) => v.itemType === 'task' && v.itemId === taskId && v.userId === me.id);
+      if (existingView) existingView.lastViewedAt = now;
+      else db.views.unshift({ itemType: 'task', itemId: taskId, userId: me.id, firstViewedAt: now, lastViewedAt: now, viewCount: 1 });
     }
     saveDemoDb(db);
     return buildDemoBootstrap(db, me.id);
@@ -561,7 +558,7 @@
         : (me.teamName || 'all');
     db.tasks.unshift({ ...payload, id, taskType, cycle, trackerLevel, targetGroup, targetTeam, linkUrl: cleanLink, trackMissing: true, createdBy: me.id, createdAt: now, updatedAt: '', updatedBy: '', submissions: [] });
     for (const u of db.users) {
-      if (u.active && u.id !== me.id && (targetGroup === 'all' || u.groupName === targetGroup) && (targetTeam === 'all' || u.teamName === targetTeam)) {
+      if (u.active && u.role !== 'dept_head' && u.id !== me.id && (targetGroup === 'all' || u.groupName === targetGroup) && (targetTeam === 'all' || u.teamName === targetTeam)) {
         db.notifications.unshift({ id: uid('n'), userId: u.id, type: 'new_task', title: `新作業指派：${payload.title}`, body: `截止時間：${payload.dueDate || '未定'}。`, taskId: id, isRead: false, createdAt: now });
       }
     }
@@ -624,21 +621,40 @@
   }
 
   async createAnnouncement(payload) {
+    let cleanLink = '';
+    if (payload.linkUrl) {
+      const safe = sanitizeUrl(payload.linkUrl);
+      if (safe === null) throw new Error('公告網址格式不安全或不受支援');
+      cleanLink = safe === '#' ? '' : safe;
+    }
     if (this.mode === 'server') {
-      const res = await this.serverFetch('/api/announcements', { method: 'POST', body: payload });
+      const res = await this.serverFetch('/api/announcements', { method: 'POST', body: { ...payload, linkUrl: cleanLink } });
       return res.bootstrap;
     }
     const db = loadDemoDb();
     const me = db.users.find((u) => u.id === getSessionUid());
     if (!isDemoManager(me)) throw new Error('權限不足');
-    db.announcements.unshift({ id: uid('a'), ...payload, author: me?.displayName || '管理員', date: todayDate(), updatedAt: '', updatedBy: '' });
+    db.announcements.unshift({ id: uid('a'), ...payload, linkUrl: cleanLink, author: me?.displayName || '管理員', date: todayDate(), updatedAt: '', updatedBy: '' });
     saveDemoDb(db);
     return buildDemoBootstrap(db, me.id);
   }
 
   async updateAnnouncement(id, payload) {
+    let cleanLink;
+    if (payload.linkUrl !== undefined) {
+      if (!String(payload.linkUrl || '').trim()) {
+        cleanLink = '';
+      } else {
+        const safe = sanitizeUrl(payload.linkUrl);
+        if (safe === null) throw new Error('公告網址格式不安全或不受支援');
+        cleanLink = safe === '#' ? '' : safe;
+      }
+    }
     if (this.mode === 'server') {
-      const res = await this.serverFetch(`/api/announcements/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload });
+      const res = await this.serverFetch(`/api/announcements/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: cleanLink !== undefined ? { ...payload, linkUrl: cleanLink } : payload,
+      });
       return res.bootstrap;
     }
     const db = loadDemoDb();
@@ -650,6 +666,7 @@
     a.content = String(payload.content ?? '');
     a.category = ['重要', '行政', '例行'].includes(payload.category) ? payload.category : a.category;
     a.pinned = Boolean(payload.pinned);
+    if (cleanLink !== undefined) a.linkUrl = cleanLink;
     a.updatedAt = nowTimestamp();
     a.updatedBy = me.displayName;
     saveDemoDb(db);
@@ -806,6 +823,145 @@
     u.active = nextActive;
     saveDemoDb(db);
     return buildDemoBootstrap(db, me.id);
+  }
+
+  /** 管理員永久刪除成員 */
+  async deleteUser(userId) {
+    if (this.mode === 'server') {
+      const res = await this.serverFetch(`/api/users/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+      return res.bootstrap;
+    }
+    const db = loadDemoDb();
+    const me = db.users.find((x) => x.id === getSessionUid() && x.active);
+    if (!isDemoWebAdmin(me)) throw new Error('權限不足：僅限網頁管理員（權限 3 以上）操作');
+    if (userId === me.id) throw new Error('不可刪除目前登入中的自己');
+    const target = db.users.find((x) => x.id === userId);
+    if (!target) throw new Error('找不到該帳號');
+    const currentTargetPerm = Number(target.permissionLevel ?? 1);
+    if (currentTargetPerm >= 4 && !isDemoSuperAdmin(me)) {
+      throw new Error('權限不足：僅最高權限（權限 4）可刪除最高權限成員');
+    }
+    if (currentTargetPerm >= 4 && target.active) {
+      const otherSupers = db.users.filter((x) => Number(x.permissionLevel ?? 1) >= 4 && x.active && x.id !== userId).length;
+      if (otherSupers < 1) throw new Error('系統至少須保留 1 位啟用中的最高權限成員（權限 4）');
+    }
+    db.users = db.users.filter((x) => x.id !== userId);
+    for (const t of db.tasks || []) {
+      t.submissions = (t.submissions || []).filter((s) => s.userId !== userId);
+    }
+    db.notifications = (db.notifications || []).filter((n) => n.userId !== userId);
+    db.views = (db.views || []).filter((v) => v.userId !== userId);
+    saveDemoDb(db);
+    return buildDemoBootstrap(db, me.id);
+  }
+
+  /** 管理員批次匯入成員（來自 Excel .xlsx / CSV） */
+  async importUsers(users, duplicateMode = 'skip') {
+    if (this.mode === 'server') {
+      return await this.serverFetch('/api/users/import', {
+        method: 'POST',
+        body: { users, duplicateMode },
+      });
+    }
+    const db = loadDemoDb();
+    const me = db.users.find((x) => x.id === getSessionUid() && x.active);
+    if (!isDemoWebAdmin(me)) throw new Error('權限不足：僅限網頁管理員（權限 3 以上）操作');
+    if (!Array.isArray(users) || users.length === 0) throw new Error('請提供至少 1 筆成員資料');
+    if (users.length > 500) throw new Error('單次匯入上限為 500 筆成員');
+
+    const now = nowTimestamp();
+    let created = 0;
+    let updated = 0;
+    let skipped = 0;
+    const errors = [];
+
+    for (let i = 0; i < users.length; i++) {
+      const raw = users[i] || {};
+      const rowNum = i + 2;
+      const username = String(raw.username ?? '').trim().toLowerCase();
+      const displayName = String(raw.displayName ?? '').trim();
+      if (!/^[a-z0-9._-]{2,40}$/.test(username)) {
+        errors.push(`第 ${rowNum} 列：帳號「${username || '(空白)'}」格式無效`);
+        continue;
+      }
+      if (!displayName || displayName.length > 60) {
+        errors.push(`第 ${rowNum} 列（${username}）：姓名為必填且不可超過 60 字`);
+        continue;
+      }
+      const role = VALID_DEMO_ROLES.includes(raw.role) ? raw.role : 'member';
+      const defaultPerm = role === 'member' ? 1 : 2;
+      const permissionLevel = normalizeDemoPerm(raw.permissionLevel, defaultPerm);
+      if (permissionLevel >= 4 && !isDemoSuperAdmin(me)) {
+        errors.push(`第 ${rowNum} 列（${username}）：僅最高權限（權限 4）可匯入或設定權限 4 成員`);
+        continue;
+      }
+      const groupName = String(raw.groupName ?? '').trim().slice(0, 40) || (role === 'dept_head' ? '技術部' : '未分組');
+      const teamName = role === 'dept_head' || role === 'group_leader' ? '' : String(raw.teamName ?? '').trim().slice(0, 40);
+      const email = String(raw.email ?? '').trim().slice(0, 120);
+      const existing = db.users.find((x) => x.username.toLowerCase() === username);
+
+      if (existing) {
+        if (duplicateMode !== 'update') {
+          skipped += 1;
+          continue;
+        }
+        const curPerm = Number(existing.permissionLevel ?? 1);
+        if ((curPerm >= 4 || permissionLevel >= 4) && !isDemoSuperAdmin(me)) {
+          errors.push(`第 ${rowNum} 列（${username}）：權限不足，無法更新最高權限成員`);
+          continue;
+        }
+        if (curPerm >= 4 && permissionLevel < 4) {
+          const otherSupers = db.users.filter((x) => Number(x.permissionLevel ?? 1) >= 4 && x.active && x.id !== existing.id).length;
+          if (otherSupers < 1) {
+            errors.push(`第 ${rowNum} 列（${username}）：不可降級最後一位最高權限成員`);
+            continue;
+          }
+        }
+        existing.displayName = displayName;
+        existing.groupName = groupName;
+        existing.teamName = teamName;
+        if (email) existing.email = email;
+        existing.role = role;
+        existing.permissionLevel = permissionLevel;
+        if (raw.password && String(raw.password).trim().length >= 8) {
+          existing.demoPass = String(raw.password).trim();
+        }
+        updated += 1;
+      } else {
+        const pwd = raw.password && String(raw.password).trim() ? String(raw.password).trim() : 'Member@2026';
+        if (pwd.length < 8) {
+          errors.push(`第 ${rowNum} 列（${username}）：密碼長度至少需要 8 個字元`);
+          continue;
+        }
+        db.users.push({
+          id: uid('u'),
+          username,
+          displayName,
+          groupName,
+          teamName,
+          email,
+          role,
+          permissionLevel,
+          demoPass: pwd,
+          active: true,
+          notifyPopup: true,
+          notifyDesktop: true,
+          remindDays: 3,
+          createdAt: now,
+        });
+        created += 1;
+      }
+    }
+
+    saveDemoDb(db);
+    return {
+      ok: true,
+      created,
+      updated,
+      skipped,
+      errors,
+      bootstrap: buildDemoBootstrap(db, me.id),
+    };
   }
 
   async markNotificationRead({ notificationId = null, all = false }) {

@@ -1934,3 +1934,55 @@ body.is-text-edit-mode [data-site-text]:hover {
     padding: 16px 18px;
   }
 }
+
+/* ==========================================================================
+   Excel 匯入視窗與公告相關網址列 (v2.3.0)
+   ========================================================================== */
+
+.import-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--jp-bg);
+  border: 1px dashed var(--jp-border-strong);
+  border-radius: var(--radius-sm);
+  margin-bottom: 12px;
+}
+
+.import-file-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.import-options-row {
+  margin-bottom: 10px;
+}
+
+.jp-field-inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--jp-ink-2);
+}
+
+.import-preview-table {
+  max-height: 300px;
+  overflow: auto;
+  margin-bottom: 14px;
+}
+
+.notice-link-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+

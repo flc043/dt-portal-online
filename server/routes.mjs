@@ -41,8 +41,8 @@ import {
   todayDateStr,
 } from './db.mjs';
 
-// 單筆 JSON 請求上限（256 KB），防止超大封包耗盡伺服器記憶體
-const MAX_BODY_BYTES = 256 * 1024;
+// 單筆 JSON 請求上限（512 KB，支援 Excel 批次匯入成員同時防止超大封包耗盡伺服器記憶體）
+const MAX_BODY_BYTES = 512 * 1024;
 
 /** 攜帶 HTTP 狀態碼的可控錯誤，會由 server/index.mjs 轉成標準 JSON 錯誤回應 */
 export class HttpError extends Error {
@@ -206,7 +206,9 @@ function strField(val, { label, required = false, max = 200 } = {}) {
 /** 判斷某位同仁是否落在該作業的適用對象（target_group / target_team）範圍內 */
 function isUserInTaskScope(user, taskRow) {
   if (!user || !taskRow) return false;
-  // 主管指派的團隊／群組作業（tracker_level = 'team'），派發主管本身是審核者，不需當作受派組員回報給自己
+  // 部門長為作業受派、催繳與瀏覽紀錄之對象外
+  if (user.role === 'dept_head') return false;
+  // 主管指派的團隊／群組作業（tracker_level = 'team'），派發主管本身不需當作受派組員回報給自己
   if (taskRow.tracker_level === 'team' && taskRow.created_by && user.id === taskRow.created_by) {
     return false;
   }
@@ -218,9 +220,9 @@ function isUserInTaskScope(user, taskRow) {
 }
 
 /**
- * 判斷 targetUser 是否為 manager 的「直屬底下人員」（用於審核防球員兼裁判與催繳權限）
- * - 絕不允許對自己操作（防球員兼裁判、防自己催繳自己）
- * - 權限 3（網頁管理員）：可審核／催繳所有非權限 3 的人員
+ * 判斷 targetUser 是否為 manager 的「直屬底下人員」（用於催繳權限）
+ * - 絕不允許對自己操作，且部門長為催繳對象外
+ * - 權限 3（網頁管理員）：可催繳所有非權限 3 且非部門長的人員
  * - dept_head（部門長）：底下為所有非部門長人員（group_leader、leader、member）
  * - group_leader（Group Leader）：底下為同 Group 的 leader 與 member
  * - leader（Team Leader）：底下僅限同 Group 且同組別的 member
@@ -228,6 +230,7 @@ function isUserInTaskScope(user, taskRow) {
 function isSubordinateOf(manager, targetUser) {
   if (!manager || !targetUser) return false;
   if (targetUser.id === manager.id) return false;
+  if (targetUser.role === 'dept_head') return false;
   if (isWebAdmin(manager)) return !isWebAdmin(targetUser);
   if (manager.role === 'dept_head') return targetUser.role !== 'dept_head';
   if (manager.role === 'group_leader') {
@@ -245,11 +248,13 @@ function isSubordinateOf(manager, targetUser) {
  * 個人關聯可見隔離規則（修改時請同步修改 public/api.js 的 canDemoUserViewTask）
  * - 每個人（包含管理員、主管與一般同仁）只會看到跟自己有關的作業：
  *   1. 自己建立（派發）的作業（created_by === user.id）
- *   2. 適用對象包含自己的作業（isUserInTaskScope）
+ *   2. 部門長可檢視全體部門作業進度（但不列為受派／催繳對象）
+ *   3. 適用對象包含自己的作業（isUserInTaskScope）
  */
 function canUserViewTask(user, taskRow) {
   if (!user || !taskRow) return false;
   if (taskRow.created_by === user.id) return true;
+  if (user.role === 'dept_head') return true;
   return isUserInTaskScope(user, taskRow);
 }
 
@@ -334,17 +339,21 @@ function buildBootstrapPayload(db, ctx) {
   const announcements = db
     .prepare('SELECT * FROM announcements ORDER BY pinned DESC, date DESC, created_at DESC')
     .all()
-    .map((a) => ({
-      id: a.id,
-      title: a.title,
-      content: a.content,
-      category: a.category,
-      pinned: Boolean(a.pinned),
-      author: a.author,
-      date: a.date,
-      updatedAt: a.updated_at || '',
-      updatedBy: a.updated_by || '',
-    }));
+    .map((a) => {
+      const safeLink = a.link_url ? sanitizeUrl(a.link_url) : '';
+      return {
+        id: a.id,
+        title: a.title,
+        content: a.content,
+        category: a.category,
+        pinned: Boolean(a.pinned),
+        linkUrl: safeLink && safeLink !== '#' ? safeLink : '',
+        author: a.author,
+        date: a.date,
+        updatedAt: a.updated_at || '',
+        updatedBy: a.updated_by || '',
+      };
+    });
 
   const links = db
     .prepare('SELECT * FROM links ORDER BY created_at ASC')
@@ -364,7 +373,7 @@ function buildBootstrapPayload(db, ctx) {
       `SELECT v.item_type, v.item_id, v.user_id, v.first_viewed_at, v.last_viewed_at, v.view_count
        FROM item_views v
        JOIN users u ON u.id = v.user_id
-       WHERE u.active = 1
+       WHERE u.active = 1 AND u.role != 'dept_head' AND v.item_type != 'link'
        ORDER BY v.last_viewed_at DESC`
     )
     .all()
@@ -406,7 +415,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const method = req.method.toUpperCase();
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: 'server', version: '2.2.0' });
+    return sendJson(res, 200, { ok: true, mode: 'server', version: '2.3.0' });
   }
 
   // Login (no prior session required)
@@ -522,7 +531,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     return sendJson(res, 200, { ok: true });
   }
 
-  // Record per-user click/view log for any list item (task / announcement / link)
+  // Record per-user click/view log for tasks and announcements (links & dept_head are excluded)
   if (method === 'POST' && pathname === '/api/views') {
     const body = await readJsonBody(req);
     const itemType = strField(body.itemType, { label: '項目類型', required: true, max: 20 });
@@ -531,12 +540,15 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
       throw new HttpError(400, '不支援的瀏覽項目類型');
     }
 
+    // 常用連結不記錄瀏覽紀錄；部門長亦為瀏覽紀錄對象外
+    if (itemType === 'link' || ctx.user.role === 'dept_head') {
+      return sendJson(res, 200, { ok: true, skipped: true, view: null });
+    }
+
     const exists =
       itemType === 'task'
         ? db.prepare('SELECT * FROM tasks WHERE id = ?').get(itemId)
-        : itemType === 'announcement'
-          ? db.prepare('SELECT id FROM announcements WHERE id = ?').get(itemId)
-          : db.prepare('SELECT id FROM links WHERE id = ?').get(itemId);
+        : db.prepare('SELECT id FROM announcements WHERE id = ?').get(itemId);
     if (!exists) throw new HttpError(404, '找不到對應的清單項目');
     if (itemType === 'task' && !canUserViewTask(ctx.user, exists)) {
       throw new HttpError(403, '權限不足：無法檢視非所屬層級或組別的作業');
@@ -568,14 +580,14 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     });
   }
 
-  // Task submission by logged-in user (own record only)
+  // Task submission by logged-in user (immediately confirmed; no approval required)
   const submitMatch = /^\/api\/tasks\/([^/]+)\/submit$/.exec(pathname);
   if (method === 'POST' && submitMatch) {
     const taskId = decodeParam(submitMatch[1]);
     const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
     if (!task) throw new HttpError(404, '找不到該作業項目');
     if (!isUserInTaskScope(ctx.user, task)) {
-      throw new HttpError(403, '此作業不屬於你的所屬組別');
+      throw new HttpError(403, '此作業不屬於你的所屬組別或受派對象');
     }
 
     const body = await readJsonBody(req);
@@ -584,48 +596,29 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
 
     db.prepare(
       `INSERT INTO submissions (task_id, user_id, status, note, reject_reason, submitted_at, reviewed_by, reviewed_at)
-       VALUES (?, ?, 'pending', ?, '', ?, NULL, '')
+       VALUES (?, ?, 'confirmed', ?, '', ?, NULL, ?)
        ON CONFLICT(task_id, user_id) DO UPDATE SET
-         status = 'pending',
+         status = 'confirmed',
          note = excluded.note,
          reject_reason = '',
          submitted_at = excluded.submitted_at,
          reviewed_by = NULL,
-         reviewed_at = ''`
-    ).run(taskId, ctx.user.id, note, now);
+         reviewed_at = excluded.reviewed_at`
+    ).run(taskId, ctx.user.id, note, now, now);
 
-    db.prepare(
-      `INSERT INTO item_views (item_type, item_id, user_id, first_viewed_at, last_viewed_at, view_count)
-       VALUES ('task', ?, ?, ?, ?, 1)
-       ON CONFLICT(item_type, item_id, user_id) DO UPDATE SET
-         last_viewed_at = excluded.last_viewed_at`
-    ).run(taskId, ctx.user.id, now, now);
+    if (ctx.user.role !== 'dept_head') {
+      db.prepare(
+        `INSERT INTO item_views (item_type, item_id, user_id, first_viewed_at, last_viewed_at, view_count)
+         VALUES ('task', ?, ?, ?, ?, 1)
+         ON CONFLICT(item_type, item_id, user_id) DO UPDATE SET
+           last_viewed_at = excluded.last_viewed_at`
+      ).run(taskId, ctx.user.id, now, now);
+    }
 
     // 個人通知自動消除：一旦回報完成，自動移除自己對此作業的新作業／催繳／退回／提醒通知
     db.prepare(
       "DELETE FROM notifications WHERE user_id = ? AND task_id = ? AND type IN ('new_task', 'chase', 'rejected', 'reminder')"
     ).run(ctx.user.id, taskId);
-
-    // 僅通知有權看到此作業且屬於回報者上級的主管／網頁管理員（絕不通知自己或同級）
-    const activeManagers = db
-      .prepare('SELECT * FROM users WHERE active = 1 AND id != ? AND permission_level >= 2')
-      .all(ctx.user.id)
-      .map(sanitizeUserPublic);
-    const reviewers = activeManagers.filter((m) => isSubordinateOf(m, ctx.user) && canUserViewTask(m, task));
-    const insNotif = db.prepare(
-      'INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)'
-    );
-    for (const r of reviewers) {
-      insNotif.run(
-        newId('n'),
-        r.id,
-        'review',
-        `待審核回報：${task.title}`,
-        `${ctx.user.displayName}（${ctx.user.groupName}${ctx.user.teamName ? ` / ${ctx.user.teamName}` : ''}）已回報完成${note ? `，備註：${note}` : ''}。`,
-        taskId,
-        now
-      );
-    }
 
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
@@ -811,9 +804,9 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(id, title, desc, taskType, cycle, trackerLevel, targetGroup, targetTeam, dueDate, linkUrl, trackMissing, ctx.user.id, now);
 
-    // Notify applicable members of new task
+    // Notify applicable members of new task (dept_head is excluded)
     const members = db
-      .prepare("SELECT id FROM users WHERE active = 1 AND (? = 'all' OR group_name = ?) AND (? = 'all' OR team_name = ?)")
+      .prepare("SELECT id FROM users WHERE active = 1 AND role != 'dept_head' AND (? = 'all' OR group_name = ?) AND (? = 'all' OR team_name = ?)")
       .all(targetGroup, targetGroup, targetTeam, targetTeam);
     const insNotif = db.prepare(
       'INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)'
@@ -899,12 +892,21 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const content = strField(body.content, { label: '公告內容', required: false, max: 2000 });
     const category = ['重要', '行政', '例行'].includes(body.category) ? body.category : '重要';
     const pinned = body.pinned ? 1 : 0;
+    const rawLink = strField(body.linkUrl, { label: '公告網址', required: false, max: 500 });
+    let linkUrl = '';
+    if (rawLink) {
+      const safe = sanitizeUrl(rawLink);
+      if (safe === null) {
+        throw new HttpError(400, '公告網址格式不安全或不受支援（僅允許 https://、http://、mailto:、file://、共用路徑或相對路徑）');
+      }
+      linkUrl = safe === '#' ? '' : safe;
+    }
     const date = strField(body.date, { label: '日期', required: false, max: 20 }) || todayDateStr();
     const author = strField(body.author, { label: '發布者', required: false, max: 60 }) || ctx.user.displayName;
 
     db.prepare(
-      'INSERT INTO announcements (id, title, content, category, pinned, author, date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(newId('a'), title, content, category, pinned, author, date, nowIsoMinute());
+      'INSERT INTO announcements (id, title, content, category, pinned, link_url, author, date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(newId('a'), title, content, category, pinned, linkUrl, author, date, nowIsoMinute());
     return sendJson(res, 201, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
 
@@ -920,13 +922,26 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const content = strField(body.content ?? existing.content, { label: '公告內容', required: false, max: 2000 });
     const category = ['重要', '行政', '例行'].includes(body.category) ? body.category : existing.category;
     const pinned = body.pinned !== undefined ? (body.pinned ? 1 : 0) : existing.pinned;
+    let linkUrl = existing.link_url || '';
+    if (body.linkUrl !== undefined) {
+      const rawLink = strField(body.linkUrl, { label: '公告網址', required: false, max: 500 });
+      if (!rawLink) {
+        linkUrl = '';
+      } else {
+        const safe = sanitizeUrl(rawLink);
+        if (safe === null) {
+          throw new HttpError(400, '公告網址格式不安全或不受支援（僅允許 https://、http://、mailto:、file://、共用路徑或相對路徑）');
+        }
+        linkUrl = safe === '#' ? '' : safe;
+      }
+    }
     const now = nowIsoMinute();
 
     db.prepare(
       `UPDATE announcements
-       SET title = ?, content = ?, category = ?, pinned = ?, updated_at = ?, updated_by = ?
+       SET title = ?, content = ?, category = ?, pinned = ?, link_url = ?, updated_at = ?, updated_by = ?
        WHERE id = ?`
-    ).run(title, content, category, pinned, now, ctx.user.displayName, nid);
+    ).run(title, content, category, pinned, linkUrl, now, ctx.user.displayName, nid);
 
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
@@ -1097,6 +1112,148 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
         ? { ...ctx, user: sanitizeUserPublic(db.prepare('SELECT * FROM users WHERE id = ?').get(uid)) }
         : ctx;
     return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, effectiveCtx) });
+  }
+
+  // Admin: Batch import users (from Excel .xlsx / CSV)
+  if (method === 'POST' && pathname === '/api/users/import') {
+    assertAdmin(ctx);
+    const body = await readJsonBody(req);
+    const rows = Array.isArray(body.users) ? body.users : null;
+    if (!rows || rows.length === 0) {
+      throw new HttpError(400, '請提供至少 1 筆成員資料');
+    }
+    if (rows.length > 500) {
+      throw new HttpError(400, '單次匯入上限為 500 筆成員');
+    }
+    const duplicateMode = body.duplicateMode === 'update' ? 'update' : 'skip';
+    const now = nowIsoMinute();
+    const defaultPwdHash = hashPassword('Member@2026');
+
+    let created = 0;
+    let updated = 0;
+    let skipped = 0;
+    const errors = [];
+
+    const findByUsername = db.prepare('SELECT * FROM users WHERE username = ?');
+    const insertStmt = db.prepare(
+      `INSERT INTO users (id, username, display_name, group_name, team_name, email, role, permission_level, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 3, ?)`
+    );
+    const updateStmt = db.prepare(
+      'UPDATE users SET display_name = ?, group_name = ?, team_name = ?, email = ?, role = ?, permission_level = ? WHERE id = ?'
+    );
+
+    db.exec('BEGIN;');
+    try {
+      for (let i = 0; i < rows.length; i++) {
+        const raw = rows[i] || {};
+        const rowNum = i + 2;
+        const username = String(raw.username ?? '').trim().toLowerCase();
+        const displayName = String(raw.displayName ?? '').trim();
+        if (!/^[a-z0-9._-]{2,40}$/.test(username)) {
+          errors.push(`第 ${rowNum} 列：帳號「${username || '(空白)'}」格式無效（僅允許 2–40 碼英數字及 . _ -）`);
+          continue;
+        }
+        if (!displayName || displayName.length > 60) {
+          errors.push(`第 ${rowNum} 列（${username}）：姓名為必填且不可超過 60 字`);
+          continue;
+        }
+        const role = VALID_ROLES.includes(raw.role) ? raw.role : 'member';
+        const defaultPerm = role === 'member' ? 1 : 2;
+        const permissionLevel = normalizePermissionLevel(raw.permissionLevel, defaultPerm);
+        if (permissionLevel >= 4 && !isSuperAdmin(ctx.user)) {
+          errors.push(`第 ${rowNum} 列（${username}）：僅最高權限（權限 4）可匯入或設定權限 4 成員`);
+          continue;
+        }
+        const groupName = String(raw.groupName ?? '').trim().slice(0, 40) || (role === 'dept_head' ? '技術部' : '未分組');
+        const teamName = role === 'dept_head' || role === 'group_leader' ? '' : String(raw.teamName ?? '').trim().slice(0, 40);
+        const email = String(raw.email ?? '').trim().slice(0, 120);
+
+        const existing = findByUsername.get(username);
+        if (existing) {
+          if (duplicateMode === 'skip') {
+            skipped += 1;
+            continue;
+          }
+          const curPerm = Number(existing.permission_level ?? 1);
+          if ((curPerm >= 4 || permissionLevel >= 4) && !isSuperAdmin(ctx.user)) {
+            errors.push(`第 ${rowNum} 列（${username}）：權限不足，無法更新最高權限成員`);
+            continue;
+          }
+          if (curPerm >= 4 && permissionLevel < 4) {
+            const otherSupers = db
+              .prepare('SELECT COUNT(*) AS cnt FROM users WHERE permission_level >= 4 AND active = 1 AND id != ?')
+              .get(existing.id).cnt;
+            if (otherSupers < 1) {
+              errors.push(`第 ${rowNum} 列（${username}）：不可降級最後一位最高權限成員`);
+              continue;
+            }
+          }
+          updateStmt.run(displayName, groupName, teamName, email || existing.email, role, permissionLevel, existing.id);
+          if (raw.password && String(raw.password).trim()) {
+            const pwdErr = validatePasswordStrength(String(raw.password));
+            if (pwdErr) {
+              errors.push(`第 ${rowNum} 列（${username}）：${pwdErr}`);
+              continue;
+            }
+            db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(String(raw.password)), existing.id);
+          }
+          updated += 1;
+        } else {
+          let pwdHash = defaultPwdHash;
+          if (raw.password && String(raw.password).trim()) {
+            const pwdErr = validatePasswordStrength(String(raw.password));
+            if (pwdErr) {
+              errors.push(`第 ${rowNum} 列（${username}）：${pwdErr}`);
+              continue;
+            }
+            pwdHash = hashPassword(String(raw.password));
+          }
+          insertStmt.run(newId('u'), username, displayName, groupName, teamName, email, role, permissionLevel, pwdHash, now);
+          created += 1;
+        }
+      }
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      throw err;
+    }
+
+    return sendJson(res, 200, {
+      ok: true,
+      created,
+      updated,
+      skipped,
+      errors,
+      bootstrap: buildBootstrapPayload(db, ctx),
+    });
+  }
+
+  // Admin: Delete a user permanently from the organization chart
+  if (method === 'DELETE' && userPatchMatch) {
+    assertAdmin(ctx);
+    const uid = decodeParam(userPatchMatch[1]);
+    if (uid === ctx.user.id) {
+      throw new HttpError(400, '不可刪除目前登入中的自己');
+    }
+    const target = db.prepare('SELECT * FROM users WHERE id = ?').get(uid);
+    if (!target) throw new HttpError(404, '找不到該帳號');
+
+    const currentTargetPerm = Number(target.permission_level ?? 1);
+    if (currentTargetPerm >= 4 && !isSuperAdmin(ctx.user)) {
+      throw new HttpError(403, '權限不足：僅最高權限（權限 4）可刪除最高權限成員');
+    }
+    if (currentTargetPerm >= 4 && target.active) {
+      const otherSupers = db
+        .prepare('SELECT COUNT(*) AS cnt FROM users WHERE permission_level >= 4 AND active = 1 AND id != ?')
+        .get(uid).cnt;
+      if (otherSupers < 1) {
+        throw new HttpError(400, '系統至少須保留 1 位啟用中的最高權限成員（權限 4）');
+      }
+    }
+
+    db.prepare('DELETE FROM users WHERE id = ?').run(uid);
+    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
   }
 
   // Super Admin (Level 4): Portal settings & live customizable template text

@@ -3,6 +3,22 @@
 All notable changes to `dt-portal-online` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) and [Semantic Versioning](https://semver.org/lang/zh-TW/).
 
+## [2.3.0] - 2026-12-30
+### Added
+- **組織圖支援永久刪除成員與 Excel（`.xlsx`）／CSV 批次匯入**：
+  - 於「部門組織圖 → 編輯成員」彈窗新增「刪除此人員」按鈕（`DELETE /api/users/:id`），內建禁止刪除自己、禁止權限 3 刪除權限 4 與至少保留 1 位最高權限成員之防鎖死保護。
+  - 新增零依賴純前端 `.xlsx`／`.csv` 匯入精靈（`public/excel-import.js` ＋ `POST /api/users/import`），內建「下載 Excel 範本（`.xlsx`）」、重複帳號略過／更新模式與匯入前即時預覽表。
+- **發布／編輯公告支援附加網址或共用路徑**：
+  - 公告資料表新增 `link_url` 欄位（舊版 SQLite 自動遷移），發布與編輯公告皆可填寫網址（直接開啟新分頁）或內網共用路徑（點擊複製至剪貼簿），並經網址協議白名單過濾防 XSS。
+
+### Changed
+- **部門長（`dept_head`）列為作業受派、催繳與瀏覽紀錄之對象外**：
+  - 部門長仍可於「團隊進度」檢視全體作業狀況與紅綠組織圖，但不再被列入受派名單、未交人數、催繳對象與瀏覽點閱統計。
+- **作業回報繳交即直接完成（免人工審核）**：
+  - 同仁詳閱 10 秒並點選回報繳交後，狀態立即更新為「已完成（`confirmed`）」並自動消除個人提醒通知，不再產生待審核佇列。
+- **常用連結不再記錄瀏覽紀錄**：
+  - 移除常用連結的點閱計數與瀏覽名單紀錄，前後端皆不再寫入或回傳連結點閱紀錄。
+
 ## [2.2.0] - 2026-12-30
 ### Added
 - **團隊進度「查看未交名單（組織圖）」紅綠狀態彈窗（`#taskOrgStatusDialog`）**：

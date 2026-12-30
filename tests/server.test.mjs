@@ -150,11 +150,11 @@ describe('dt-portal-online server & security suite', () => {
     assert.equal(selfDisable.res.status, 400);
   });
 
-  it('handles personalized submission, rejection notification, and chase workflow end-to-end', async () => {
+  it('handles personalized submission (instant confirm), rejection notification, and chase workflow end-to-end', async () => {
     const lee = await loginAs('lee', 'Member@2026');
     const admin = await loginAs('makoto', 'Admin@2026');
 
-    // Lee submits t02
+    // Lee submits t02 -> immediately confirmed without requiring manual review
     const sub = await req('/api/tasks/t02/submit', {
       method: 'POST',
       cookie: lee.cookie,
@@ -162,12 +162,14 @@ describe('dt-portal-online server & security suite', () => {
       body: { note: '完成編號 #9999' },
     });
     assert.equal(sub.res.status, 200);
+    const leeSub = sub.json.bootstrap.tasks.find((t) => t.id === 't02').submissions.find((s) => s.userId === 'u_lee');
+    assert.equal(leeSub.status, 'confirmed', 'Submitted task must be confirmed immediately without review');
 
-    // Admin sees pending review notification
+    // Admin does NOT receive pending review notification
     const adminBoot = await req('/api/bootstrap', { cookie: admin.cookie });
-    assert(adminBoot.json.notifications.some((n) => n.type === 'review' && n.body.includes('李俊傑')));
+    assert(!adminBoot.json.notifications.some((n) => n.type === 'review' && n.body.includes('李俊傑')));
 
-    // Admin rejects lee's submission with reason
+    // Admin can still manually reject/reset if needed via review endpoint
     const rej = await req('/api/tasks/t02/review', {
       method: 'POST',
       cookie: admin.cookie,
@@ -217,7 +219,7 @@ describe('dt-portal-online server & security suite', () => {
     assert.equal(blocked.res.status, 429);
   });
 
-  it('records per-person item views, enforces server-side identity, and cascades on delete', async () => {
+  it('records per-person item views, enforces server-side identity, skips links, and cascades on delete', async () => {
     const lee = await loginAs('lee', 'Member@2026');
     const admin = await loginAs('makoto', 'Admin@2026');
 
@@ -251,7 +253,7 @@ describe('dt-portal-online server & security suite', () => {
       'Bootstrap payload missing recorded view'
     );
 
-    // Invalid itemType returns 400; nonexistent itemId returns 404
+    // Invalid itemType returns 400; nonexistent announcement returns 404; link view is skipped
     const badType = await req('/api/views', {
       method: 'POST',
       cookie: lee.cookie,
@@ -264,11 +266,21 @@ describe('dt-portal-online server & security suite', () => {
       method: 'POST',
       cookie: lee.cookie,
       csrf: lee.csrf,
-      body: { itemType: 'link', itemId: 'does_not_exist' },
+      body: { itemType: 'announcement', itemId: 'does_not_exist' },
     });
     assert.equal(missingItem.res.status, 404);
 
-    // Create a temporary link, record a view, delete the link, verify view is cleaned up
+    const skippedLinkView = await req('/api/views', {
+      method: 'POST',
+      cookie: lee.cookie,
+      csrf: lee.csrf,
+      body: { itemType: 'link', itemId: 'l01' },
+    });
+    assert.equal(skippedLinkView.res.status, 200);
+    assert.equal(skippedLinkView.json.skipped, true);
+    assert.equal(skippedLinkView.json.view, null);
+
+    // Create a temporary link, verify links are never tracked in views, delete cleanly
     const createdLink = await req('/api/links', {
       method: 'POST',
       cookie: admin.cookie,
@@ -612,7 +624,7 @@ describe('dt-portal-online server & security suite', () => {
     assert.equal(outOfScopeReview.res.status, 400);
     await req(`/api/tasks/${scopedTask.json.id}`, { method: 'DELETE', cookie: admin.cookie, csrf: admin.csrf });
 
-    // Leader wang chasing t03 only notifies unconfirmed 第1組 subordinate members (4 members, never wang himself)
+    // Leader wang chasing t03 only notifies unconfirmed 第1組 subordinate members (3 members, since u_chen is confirmed)
     const validChase = await req('/api/tasks/t03/chase', {
       method: 'POST',
       cookie: wang.cookie,
@@ -620,9 +632,9 @@ describe('dt-portal-online server & security suite', () => {
       body: {},
     });
     assert.equal(validChase.res.status, 200);
-    assert.equal(validChase.json.notifiedCount, 4, 'Chase on t03 must only notify unconfirmed 第1組 members');
+    assert.equal(validChase.json.notifiedCount, 3, 'Chase on t03 must only notify unconfirmed 第1組 members');
 
-    // Chen (第1組) submits t03 -> 第1組 leader wang gets notified, 第2組 leader g1t2_01 does NOT
+    // Chen (第1組) submits t03 -> immediately confirmed, neither wang nor g1t2_01 gets a review notification
     const chenSub = await req('/api/tasks/t03/submit', {
       method: 'POST',
       cookie: chen.cookie,
@@ -632,7 +644,7 @@ describe('dt-portal-online server & security suite', () => {
     assert.equal(chenSub.res.status, 200);
     const wangBoot = await req('/api/bootstrap', { cookie: wang.cookie });
     const g1t2Boot = await req('/api/bootstrap', { cookie: g1t2Leader.cookie });
-    assert(wangBoot.json.notifications.some((n) => n.taskId === 't03' && n.type === 'review'));
+    assert(!wangBoot.json.notifications.some((n) => n.taskId === 't03' && n.type === 'review'));
     assert(!g1t2Boot.json.notifications.some((n) => n.taskId === 't03' && n.type === 'review'));
 
     // Hidden task item_views must NOT leak in /api/bootstrap to users who cannot view that task
@@ -773,10 +785,10 @@ describe('dt-portal-online server & security suite', () => {
     await assert.rejects(() => client.deleteAnnouncement('a01'));
     await assert.rejects(() => client.deleteLink('l01'));
 
-    // wang (第1組 leader) chasing t03 only notifies 4 unconfirmed 第1組 members & preserves chen's note on confirm
+    // wang (第1組 leader) chasing t03 only notifies 3 unconfirmed 第1組 members (u_chen is already confirmed) & preserves chen's note on confirm
     await client.login('wang', 'Member@2026');
     const chaseRes = await client.sendChase('t03');
-    assert.equal(chaseRes.notifiedCount, 4);
+    assert.equal(chaseRes.notifiedCount, 3);
     const revBoot = await client.reviewSubmission('t03', 'u_chen', 'confirm');
     const chenSub = revBoot.tasks.find((t) => t.id === 't03').submissions.find((s) => s.userId === 'u_chen');
     assert.equal(chenSub.status, 'confirmed');
@@ -1144,7 +1156,7 @@ describe('dt-portal-online server & security suite', () => {
 
   it('has clean JS syntax and valid api.js method bindings across all public modules', () => {
     const root = path.resolve(import.meta.dirname, '..');
-    for (const rel of ['public/roster.js', 'public/site-text.js', 'public/api.js', 'public/app.js']) {
+    for (const rel of ['public/roster.js', 'public/site-text.js', 'public/api.js', 'public/excel-import.js', 'public/app.js']) {
       const src = fs.readFileSync(path.join(root, rel), 'utf8');
       assert(!/\bvar\s+/.test(src), `${rel} uses legacy var`);
       assert(!/style\s*=\s*["']/.test(src), `${rel} emits inline style=`);
@@ -1162,5 +1174,118 @@ describe('dt-portal-online server & security suite', () => {
     for (const m of calledMethods) {
       assert.equal(typeof proto[m], 'function', `app.js calls api.${m}() which does not exist on PortalApiClient`);
     }
+  });
+
+  it('enforces v2.3.0 rules: dept_head excluded from tasks/views, user delete, Excel batch import, no link views, and announcement linkUrl', async () => {
+    const admin = await loginAs('makoto', 'Admin@2026');
+    const deptHead = await loginAs('lin_dh', 'Member@2026');
+
+    // 1. dept_head is excluded from applicableUserIds of all tasks, cannot be chased, and views are not recorded
+    const dhBoot = await req('/api/bootstrap', { cookie: deptHead.cookie });
+    assert(dhBoot.json.tasks.length >= 1, 'dept_head should still view team tasks');
+    for (const t of dhBoot.json.tasks) {
+      assert(!t.applicableUserIds.includes('u_dept_head'), `dept_head must be excluded from applicableUserIds of ${t.id}`);
+    }
+    const dhView = await req('/api/views', {
+      method: 'POST',
+      cookie: deptHead.cookie,
+      csrf: deptHead.csrf,
+      body: { itemType: 'announcement', itemId: 'a01' },
+    });
+    assert.equal(dhView.res.status, 200);
+    assert.equal(dhView.json.skipped, true);
+    assert.equal(dhView.json.view, null);
+
+    // 2. Links are never present in bootstrap views
+    const adminBoot = await req('/api/bootstrap', { cookie: admin.cookie });
+    assert(!adminBoot.json.views.some((v) => v.itemType === 'link'), 'Link views must never be returned');
+    assert(!adminBoot.json.views.some((v) => v.userId === 'u_dept_head'), 'dept_head views must never be returned');
+
+    // 3. Announcements support optional validated linkUrl (create + update + XSS rejection)
+    const badAnn = await req('/api/announcements', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { title: '惡意公告', content: 'test', linkUrl: 'javascript:alert(1)' },
+    });
+    assert.equal(badAnn.res.status, 400);
+
+    const okAnn = await req('/api/announcements', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { title: '含網址公告測試', content: '說明文字', linkUrl: 'https://portal.example.local/ann-doc', category: '重要' },
+    });
+    assert.equal(okAnn.res.status, 201);
+    const createdAnn = okAnn.json.bootstrap.announcements.find((a) => a.title === '含網址公告測試');
+    assert.equal(createdAnn.linkUrl, 'https://portal.example.local/ann-doc');
+
+    const updAnn = await req(`/api/announcements/${createdAnn.id}`, {
+      method: 'PATCH',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: { linkUrl: '\\\\fileserver\\技術部\\公告附件.pdf' },
+    });
+    assert.equal(updAnn.res.status, 200);
+    assert.equal(
+      updAnn.json.bootstrap.announcements.find((a) => a.id === createdAnn.id).linkUrl,
+      '\\\\fileserver\\技術部\\公告附件.pdf'
+    );
+    await req(`/api/announcements/${createdAnn.id}`, { method: 'DELETE', cookie: admin.cookie, csrf: admin.csrf });
+
+    // 4. Batch Excel/CSV user import (create, skip duplicate, update duplicate) & permanent user delete + guards
+    const imp1 = await req('/api/users/import', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: {
+        duplicateMode: 'skip',
+        users: [
+          { username: 'imp_user_1', displayName: '匯入成員一', groupName: '技術group 8', teamName: '第1組', role: 'leader', permissionLevel: 2 },
+          { username: 'imp_user_2', displayName: '匯入成員二', groupName: '技術group 8', teamName: '第1組', role: 'member', permissionLevel: 1 },
+          { username: 'lee', displayName: '不應覆寫', groupName: '技術group 8', teamName: '第1組', role: 'member', permissionLevel: 1 },
+        ],
+      },
+    });
+    assert.equal(imp1.res.status, 200);
+    assert.equal(imp1.json.created, 2);
+    assert.equal(imp1.json.skipped, 1);
+
+    const imp2 = await req('/api/users/import', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: {
+        duplicateMode: 'update',
+        users: [
+          { username: 'imp_user_1', displayName: '匯入成員一（已更新）', groupName: '技術group 8', teamName: '第2組', role: 'leader', permissionLevel: 2 },
+        ],
+      },
+    });
+    assert.equal(imp2.res.status, 200);
+    assert.equal(imp2.json.updated, 1);
+    const u1 = imp2.json.bootstrap.allUsers.find((u) => u.username === 'imp_user_1');
+    const u2 = imp2.json.bootstrap.allUsers.find((u) => u.username === 'imp_user_2');
+    assert.equal(u1.displayName, '匯入成員一（已更新）');
+    assert.equal(u1.teamName, '第2組');
+
+    // Cannot delete self
+    const selfDel = await req('/api/users/u_admin', { method: 'DELETE', cookie: admin.cookie, csrf: admin.csrf });
+    assert.equal(selfDel.res.status, 400);
+
+    // Delete imported users cleanly
+    const del1 = await req(`/api/users/${u1.id}`, { method: 'DELETE', cookie: admin.cookie, csrf: admin.csrf });
+    assert.equal(del1.res.status, 200);
+    assert(!del1.json.bootstrap.allUsers.some((u) => u.id === u1.id));
+    const del2 = await req(`/api/users/${u2.id}`, { method: 'DELETE', cookie: admin.cookie, csrf: admin.csrf });
+    assert.equal(del2.res.status, 200);
+
+    // 5. Verify excel-import.js template builder generates valid PK ZIP .xlsx bytes
+    const root = path.resolve(import.meta.dirname, '..');
+    const excelSandbox = { globalThis: {}, Uint8Array, Uint32Array, DataView, TextEncoder };
+    excelSandbox.globalThis = excelSandbox;
+    vm.runInNewContext(fs.readFileSync(path.join(root, 'public/excel-import.js'), 'utf8'), excelSandbox);
+    const xlsxBytes = excelSandbox.DTPortalExcel.buildTemplateXlsxBytes();
+    assert(xlsxBytes.length > 500 && xlsxBytes[0] === 0x50 && xlsxBytes[1] === 0x4b, 'Excel template must be a valid PK ZIP .xlsx');
   });
 });

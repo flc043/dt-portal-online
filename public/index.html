@@ -12,11 +12,12 @@
   <meta name="referrer" content="no-referrer" />
   <title>技術部作業平台</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=2.2.0" />
-  <script src="./roster.js?v=2.2.0" defer></script>
-  <script src="./site-text.js?v=2.2.0" defer></script>
-  <script src="./api.js?v=2.2.0" defer></script>
-  <script src="./app.js?v=2.2.0" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=2.3.0" />
+  <script src="./roster.js?v=2.3.0" defer></script>
+  <script src="./site-text.js?v=2.3.0" defer></script>
+  <script src="./api.js?v=2.3.0" defer></script>
+  <script src="./excel-import.js?v=2.3.0" defer></script>
+  <script src="./app.js?v=2.3.0" defer></script>
 </head>
 <body>
   <div id="toastStack" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
@@ -213,6 +214,7 @@
               <p class="page-summary" id="orgPageSub">四層部門編制與成員權限一覽；具備管理網頁權限者可直接點擊成員調整權限或彈性新增編制。</p>
             </div>
             <div class="row-actions" id="orgAdminActions" hidden>
+              <button type="button" id="btnOpenImportUsers" class="btn btn-ghost btn-sm">匯入 Excel</button>
               <button type="button" id="btnOrgQuickAddGroup" class="btn btn-primary btn-sm">＋ 新增 Group</button>
               <button type="button" id="btnOpenCreateUser" class="btn btn-ghost btn-sm">＋ 新增成員</button>
             </div>
@@ -256,16 +258,16 @@
           </div>
         </section>
 
-        <!-- 頁 5：審核與管理（極簡專注：待審核優先，發布／文字設定改以彈窗按需開啟） -->
+        <!-- 頁 5：內容管理（作業交了直接完成免審核；發布／文字設定改以彈窗按需開啟） -->
         <section id="tab-manage" class="tab-panel">
           <header class="page-head">
             <div>
-              <h2 class="page-title" data-site-text="tabManage">審核與管理</h2>
-              <p class="page-summary">優先處理待審核回報；新增作業、發布公告與網站文字設定改以視窗按需開啟。</p>
+              <h2 class="page-title" data-site-text="tabManage">內容管理</h2>
+              <p class="page-summary">新增部門作業、發布公告與常用連結，或檢視作業／公告瀏覽紀錄（成員回報繳交即直接完成，無需人工審核）。</p>
             </div>
           </header>
 
-          <div class="manage-section">
+          <div id="pendingReviewSection" class="manage-section" hidden>
             <h3 class="section-eyebrow" data-site-text="manageQueueTitle">待審核回報</h3>
             <div id="pendingReviewList" class="jp-card list-card"></div>
           </div>
@@ -279,11 +281,11 @@
               </button>
               <button type="button" id="btnOpenCreateContentDialog" class="jp-card action-card">
                 <div class="action-card-title">＋ 發布公告 / 常用連結</div>
-                <div class="action-card-sub">發布部門通知或新增共用檔案路徑</div>
+                <div class="action-card-sub">發布部門通知（可附網址）或新增共用檔案路徑</div>
               </button>
               <button type="button" id="btnOpenViewsOverviewDialog" class="jp-card action-card">
                 <div class="action-card-title" data-site-text="manageViewsTitle">項目瀏覽紀錄</div>
-                <div class="action-card-sub">檢視各項作業、公告與連結的點閱名單</div>
+                <div class="action-card-sub">檢視各項作業與公告的點閱名單（不含部門長與常用連結）</div>
               </button>
               <button type="button" id="btnOpenSiteTextDialog" class="jp-card action-card" hidden>
                 <div class="action-card-title">網站顯示文字設定</div>
@@ -508,6 +510,10 @@
         <label for="nContent">公告內容</label>
         <textarea id="nContent" rows="3" maxlength="1000" required placeholder="輸入公告詳細內容"></textarea>
       </div>
+      <div class="jp-field">
+        <label for="nLinkUrl">相關網址或路徑（選填）</label>
+        <input id="nLinkUrl" type="text" maxlength="500" placeholder="https://... 或 \\fileserver\..." />
+      </div>
       <div class="form-grid-2">
         <div class="jp-field">
           <label for="nCategory">分類</label>
@@ -642,6 +648,10 @@
         </div>
       </div>
       <div id="eAnnFields" hidden>
+        <div class="jp-field">
+          <label for="eAnnLinkUrl">相關網址或路徑（選填）</label>
+          <input id="eAnnLinkUrl" type="text" maxlength="500" placeholder="https://... 或 \\fileserver\..." />
+        </div>
         <div class="form-grid-2">
           <div class="jp-field">
             <label for="eAnnCategory">分類</label>
@@ -820,9 +830,12 @@
         </div>
       </div>
 
-      <div class="dialog-foot">
-        <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="editUserDialog">取消</button>
-        <button type="submit" class="btn btn-primary btn-sm">儲存變更</button>
+      <div class="dialog-foot dialog-foot--split">
+        <button type="button" id="btnDeleteUser" class="btn btn-danger-ghost btn-sm">刪除此人員</button>
+        <div class="row-actions">
+          <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="editUserDialog">取消</button>
+          <button type="submit" class="btn btn-primary btn-sm">儲存變更</button>
+        </div>
       </div>
     </form>
   </dialog>
@@ -921,6 +934,63 @@
     <div class="dialog-foot dialog-foot--split">
       <div id="taskOrgChaseWrap"></div>
       <button type="button" class="btn btn-primary btn-sm" data-close-dialog="taskOrgStatusDialog">關閉</button>
+    </div>
+  </dialog>
+
+  <!-- 彈窗 17：Excel / CSV 批次匯入部門人員（權限 3 以上） -->
+  <dialog id="importUsersDialog" class="jp-dialog jp-dialog--lg">
+    <div class="dialog-head">
+      <div>
+        <h3>Excel / CSV 批次匯入成員</h3>
+        <p class="dialog-meta mt-xs">支援 Microsoft Excel（.xlsx）與 CSV 檔案；未填初始密碼時預設為 Member@2026。</p>
+      </div>
+      <button type="button" class="icon-close" data-close-dialog="importUsersDialog" aria-label="關閉">✕</button>
+    </div>
+
+    <div class="import-toolbar">
+      <div class="import-file-wrap">
+        <label for="excelFileInput" class="btn btn-primary btn-sm">選擇 Excel (.xlsx) 或 CSV 檔案</label>
+        <input id="excelFileInput" type="file" accept=".xlsx,.csv,.txt" hidden />
+        <span id="importFileName" class="dialog-meta">尚未選擇檔案</span>
+      </div>
+      <button type="button" id="btnDownloadExcelTpl" class="btn btn-ghost btn-sm">下載 Excel 範本 (.xlsx)</button>
+    </div>
+
+    <div class="import-options-row">
+      <label class="jp-field-inline" for="importDuplicateMode">
+        <span>遇到重複帳號時：</span>
+        <select id="importDuplicateMode" class="jp-select jp-select--sm">
+          <option value="skip">略過既有帳號（僅新增不存在的成員）</option>
+          <option value="update">更新既有帳號資料（姓名／Group／組別／職位／權限）</option>
+        </select>
+      </label>
+    </div>
+
+    <p id="importPreviewSummary" class="dialog-desc">請先下載範本或直接上傳含「帳號、姓名、Group、組別、職位、網頁權限」欄位的 Excel 檔，系統將於下方即時預覽。</p>
+
+    <div id="importPreviewWrap" class="table-card import-preview-table" hidden>
+      <table class="jp-table">
+        <thead>
+          <tr>
+            <th>列</th>
+            <th>帳號</th>
+            <th>姓名</th>
+            <th>Group / 組別</th>
+            <th>職位</th>
+            <th>權限</th>
+            <th>預覽狀態</th>
+          </tr>
+        </thead>
+        <tbody id="importPreviewBody"></tbody>
+      </table>
+    </div>
+
+    <div class="dialog-foot dialog-foot--split">
+      <span id="importErrorSummary" class="dialog-meta"></span>
+      <div class="row-actions">
+        <button type="button" class="btn btn-ghost btn-sm" data-close-dialog="importUsersDialog">取消</button>
+        <button type="button" id="btnConfirmImportUsers" class="btn btn-primary btn-sm" disabled>確認匯入</button>
+      </div>
     </div>
   </dialog>
 </body>

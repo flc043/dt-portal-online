@@ -29,7 +29,7 @@
     { key: 'tabTeam', group: '分頁頁籤名稱', label: '分頁 2（團隊進度）', defaultValue: '團隊進度', max: 24, required: true },
     { key: 'tabNotices', group: '分頁頁籤名稱', label: '分頁 3（公告與連結）', defaultValue: '公告與連結', max: 24, required: true },
     { key: 'tabOrg', group: '分頁頁籤名稱', label: '分頁 4（部門組織圖）', defaultValue: '部門組織圖', max: 24, required: true },
-    { key: 'tabManage', group: '分頁頁籤名稱', label: '分頁 5（審核與管理）', defaultValue: '審核與管理', max: 24, required: true },
+    { key: 'tabManage', group: '分頁頁籤名稱', label: '分頁 5（內容管理）', defaultValue: '內容管理', max: 24, required: true },
 
     // 各區塊標題與說明
     { key: 'mySectionTitle', group: '主要區塊標題與說明', label: '個人待辦區塊標題', defaultValue: '我的作業', max: 40 },

@@ -40,6 +40,7 @@
     searchSelectedIdx: 0,
     taskOrgStatusTaskId: null,
     taskOrgStatusGroup: '技術group 1',
+    importParsedRows: [],
   };
 
   const $ = (id) => document.getElementById(id);
@@ -280,7 +281,7 @@
     roleBadge.className = `perm-pill ${superAdmin ? 'perm-pill--super' : webAdmin ? 'perm-pill--admin' : canManageContent ? 'perm-pill--editor' : ''}`;
 
     const modeTag = boot.mode === 'demo' ? '展示模式' : '';
-    $('footerMeta').textContent = `${settings.deptName || '技術部'} · v${settings.version || '2.2.0'}${modeTag ? ` · ${modeTag}` : ''}`;
+    $('footerMeta').textContent = `${settings.deptName || '技術部'} · v${settings.version || '2.3.0'}${modeTag ? ` · ${modeTag}` : ''}`;
 
     // 依 4 級權限顯示／隱藏入口：
     // - 權限 4（最高權限）：可編輯全站模板文字與設定權限 4
@@ -734,6 +735,16 @@
       annWrap.innerHTML = annList
         .map((a) => {
           const vc = viewsFor('announcement', a.id).length;
+          const linkUrl = String(a.linkUrl || '').trim();
+          const isWebUrl = /^https?:\/\//i.test(linkUrl);
+          const linkHtml = linkUrl
+            ? `<div class="notice-link-bar">
+                ${isWebUrl
+                  ? `<a class="btn btn-ghost btn-xs" href="${esc(linkUrl)}" target="_blank" rel="noopener noreferrer">開啟相關網址 ↗</a>`
+                  : `<button type="button" class="btn btn-ghost btn-xs" data-copy-notice-url="${esc(linkUrl)}">複製相關路徑</button>`}
+                <span class="dialog-meta">${esc(linkUrl)}</span>
+              </div>`
+            : '';
           return `
             <article class="list-row" data-view-item="announcement:${esc(a.id)}">
               <div class="list-row-main">
@@ -744,6 +755,7 @@
                 </div>
                 <div class="list-row-title mt-xs">${esc(a.title)}</div>
                 <p class="list-row-body">${esc(a.content || '')}</p>
+                ${linkHtml}
                 <p class="list-row-meta">發布：${esc(a.author || '部門窗口')}${a.updatedAt ? ` ・ 編輯於 ${esc(a.updatedAt)}` : ''}</p>
               </div>
               <div class="row-actions">
@@ -757,7 +769,7 @@
         .join('');
     }
 
-    // 常用連結
+    // 常用連結（不記錄瀏覽紀錄）
     const links = boot.links || [];
     const linksWrap = $('linksList');
     if (links.length === 0) {
@@ -766,7 +778,6 @@
       linksWrap.innerHTML = links
         .map((l) => {
           const isWeb = l.type === 'web';
-          const vc = viewsFor('link', l.id).length;
           return `
             <div class="jp-card link-card">
               <div class="link-card-top">
@@ -776,18 +787,17 @@
                   <div class="link-card-sub">${esc(l.url)}</div>
                 </div>
                 ${isWeb
-                  ? `<a class="btn btn-ghost btn-xs" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" data-track-link="${esc(l.id)}">開啟 ↗</a>`
+                  ? `<a class="btn btn-ghost btn-xs" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">開啟 ↗</a>`
                   : `<button type="button" class="btn btn-ghost btn-xs" data-copy-link="${esc(l.id)}" data-copy-url="${esc(l.url)}">複製路徑</button>`}
               </div>
-              <div class="link-card-foot">
-                <button type="button" class="link-btn" data-open-viewers="link:${esc(l.id)}">已點閱 ${vc} 人</button>
-                ${webAdmin ? `
+              ${webAdmin ? `
+                <div class="link-card-foot">
                   <div class="row-actions">
                     <button type="button" class="btn btn-ghost btn-xs" data-edit-item="link:${esc(l.id)}">編輯</button>
                     <button type="button" class="btn btn-danger-ghost btn-xs" data-delete-item="link:${esc(l.id)}">刪除</button>
                   </div>
-                ` : ''}
-              </div>
+                </div>
+              ` : ''}
             </div>
           `;
         })
@@ -990,46 +1000,11 @@
   // =========================================================================
 
   function renderManageTab() {
-    const boot = state.boot;
-    const me = boot.user;
-
-    // 計算待審核項目（嚴格限制直屬下屬，不可自審）
-    const pendingItems = [];
-    for (const t of boot.tasks || []) {
-      for (const s of t.submissions || []) {
-        if (s.status !== 'pending') continue;
-        const target = memberById(s.userId);
-        if (!target) continue;
-        if (target.id === me.id && !isWebAdmin(me)) continue;
-        if (!isWebAdmin(me) && !isSubordinateOf(me, target)) continue;
-        pendingItems.push({ task: t, sub: s, target });
-      }
-    }
-
-    $('badgePendingReview').hidden = pendingItems.length === 0;
-    $('badgePendingReview').textContent = String(pendingItems.length);
-
-    const queueWrap = $('pendingReviewList');
-    if (pendingItems.length === 0) {
-      queueWrap.innerHTML = '<div class="empty-state">目前沒有待審核的作業回報。</div>';
-    } else {
-      queueWrap.innerHTML = pendingItems
-        .map(
-          ({ task, sub, target }) => `
-          <div class="list-row">
-            <div class="list-row-main">
-              <div class="list-row-title">${esc(target.displayName)} ・ ${esc(task.title)}</div>
-              <p class="list-row-meta">${esc([target.groupName, target.teamName].filter(Boolean).join(' / '))}${sub.note ? ` ・ 備註：「${esc(sub.note)}」` : ''}</p>
-            </div>
-            <div class="row-actions">
-              <button type="button" class="btn btn-danger-ghost btn-xs" data-reject-sub="${esc(task.id)}:${esc(target.id)}">退回</button>
-              <button type="button" class="btn btn-primary btn-xs" data-confirm-sub="${esc(task.id)}:${esc(target.id)}">核准</button>
-            </div>
-          </div>
-        `
-        )
-        .join('');
-    }
+    // 作業交了即直接完成，無需人工審核
+    $('badgePendingReview').hidden = true;
+    $('badgePendingReview').textContent = '0';
+    $('pendingReviewSection').hidden = true;
+    $('pendingReviewList').innerHTML = '';
   }
 
   // =========================================================================
@@ -1183,7 +1158,6 @@
     const rows = [];
     for (const t of state.boot.tasks || []) rows.push({ type: 'task', typeLabel: '作業', id: t.id, title: t.title });
     for (const a of state.boot.announcements || []) rows.push({ type: 'announcement', typeLabel: '公告', id: a.id, title: a.title });
-    for (const l of state.boot.links || []) rows.push({ type: 'link', typeLabel: '連結', id: l.id, title: l.title });
 
     $('viewsOverviewBody').innerHTML = rows
       .map((r) => {
@@ -1284,7 +1258,86 @@
     document.querySelectorAll('input[name="euPerm"]').forEach((r) => {
       r.checked = r.value === permVal;
     });
+    const isSelf = u.id === state.boot.user.id;
+    const cannotDeleteSuper = permLevelOf(u) >= 4 && !isSuperAdmin(state.boot.user);
+    $('btnDeleteUser').hidden = isSelf || cannotDeleteSuper;
     openDialog('editUserDialog');
+  }
+
+  function openImportUsersDialog() {
+    if (!isWebAdmin(state.boot?.user)) return;
+    state.importParsedRows = [];
+    $('excelFileInput').value = '';
+    $('importFileName').textContent = '尚未選擇檔案';
+    $('importDuplicateMode').value = 'skip';
+    $('importPreviewSummary').textContent = '請先下載範本或直接上傳含「帳號、姓名、Group、組別、職位、網頁權限」欄位的 Excel 檔，系統將於下方即時預覽。';
+    $('importPreviewWrap').hidden = true;
+    $('importPreviewBody').innerHTML = '';
+    $('importErrorSummary').textContent = '';
+    $('btnConfirmImportUsers').disabled = true;
+    openDialog('importUsersDialog');
+  }
+
+  function renderImportPreview() {
+    const rows = state.importParsedRows || [];
+    const mode = $('importDuplicateMode').value;
+    const existingSet = new Set((state.boot?.allUsers || state.boot?.members || []).map((u) => String(u.username || '').toLowerCase()));
+    const superAdmin = isSuperAdmin(state.boot?.user);
+
+    let readyCount = 0;
+    let skipCount = 0;
+    let errorCount = 0;
+
+    $('importPreviewBody').innerHTML = rows
+      .slice(0, 120)
+      .map((r) => {
+        const issues = [...(r.issues || [])];
+        if (r.permissionLevel >= 4 && !superAdmin) issues.push('僅權限 4 可匯入最高權限');
+        const exists = existingSet.has(r.username);
+        let statusHtml = '';
+        if (issues.length > 0) {
+          errorCount += 1;
+          statusHtml = `<span class="badge badge--danger">${esc(issues[0])}</span>`;
+        } else if (exists && mode === 'skip') {
+          skipCount += 1;
+          statusHtml = '<span class="badge badge--neutral">略過（已存在）</span>';
+        } else if (exists && mode === 'update') {
+          readyCount += 1;
+          statusHtml = '<span class="badge badge--ochre">更新既有帳號</span>';
+        } else {
+          readyCount += 1;
+          statusHtml = '<span class="badge badge--matcha">新增</span>';
+        }
+        return `
+          <tr>
+            <td>${r.rowNum}</td>
+            <td>${esc(r.username)}</td>
+            <td>${esc(r.displayName)}</td>
+            <td>${esc([r.groupName, r.teamName].filter(Boolean).join(' / '))}</td>
+            <td>${esc(roleLabel(r.role))}</td>
+            <td>${esc(permLabelShort(r.permissionLevel))}</td>
+            <td>${statusHtml}</td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    // 若超過 120 筆仍統計全部列數
+    if (rows.length > 120) {
+      for (let i = 120; i < rows.length; i++) {
+        const r = rows[i];
+        const hasErr = (r.issues && r.issues.length > 0) || (r.permissionLevel >= 4 && !superAdmin);
+        const exists = existingSet.has(r.username);
+        if (hasErr) errorCount += 1;
+        else if (exists && mode === 'skip') skipCount += 1;
+        else readyCount += 1;
+      }
+    }
+
+    $('importPreviewWrap').hidden = rows.length === 0;
+    $('importPreviewSummary').textContent = `共解析 ${rows.length} 筆：預計寫入 ${readyCount} 筆、略過 ${skipCount} 筆、格式錯誤 ${errorCount} 筆${rows.length > 120 ? '（預覽表顯示前 120 筆）' : ''}。`;
+    $('importErrorSummary').textContent = errorCount > 0 ? `有 ${errorCount} 筆資料格式有誤，匯入時將自動跳過錯誤列。` : '';
+    $('btnConfirmImportUsers').disabled = readyCount === 0;
   }
 
   function openEditItemModal(itemType, itemId) {
@@ -1314,6 +1367,7 @@
       $('eDescLabel').textContent = '公告內容';
       $('eTitle').value = a.title;
       $('eDesc').value = a.content || '';
+      $('eAnnLinkUrl').value = a.linkUrl || '';
       $('eAnnCategory').value = a.category || '重要';
       $('eAnnPinned').checked = Boolean(a.pinned);
     } else if (itemType === 'link') {
@@ -1651,12 +1705,6 @@
           toast(`路徑：${item.url}`);
         }
       }
-      api.recordView('link', item.id).then((view) => {
-        if (view) {
-          mergeRecordedView(view);
-          renderInfoTab();
-        }
-      }).catch(() => {});
     } else if (item.type === 'member' && isWebAdmin(state.boot?.user)) {
       switchTab('org');
       openEditUserModal(item.id);
@@ -1905,7 +1953,7 @@
         stopReadTimer();
         closeDialog('taskDetailDialog');
         renderApp();
-        toast('已送出作業回報');
+        toast('已回報繳交，狀態已更新為「已完成」');
       } catch (err) {
         toast(err.message, 'error');
       }
@@ -2017,6 +2065,17 @@
         }
         return;
       }
+      const copyNoticeBtn = e.target.closest('[data-copy-notice-url]');
+      if (copyNoticeBtn) {
+        const url = copyNoticeBtn.dataset.copyNoticeUrl;
+        try {
+          await navigator.clipboard.writeText(url);
+          toast('已複製公告路徑至剪貼簿');
+        } catch (_) {
+          toast(`路徑：${url}`);
+        }
+        return;
+      }
       const copyBtn = e.target.closest('[data-copy-link]');
       if (copyBtn) {
         const url = copyBtn.dataset.copyUrl;
@@ -2026,23 +2085,6 @@
         } catch (_) {
           toast(`路徑：${url}`);
         }
-        try {
-          const view = await api.recordView('link', copyBtn.dataset.copyLink);
-          if (view) {
-            mergeRecordedView(view);
-            renderInfoTab();
-          }
-        } catch (_) {}
-        return;
-      }
-      const trackLink = e.target.closest('[data-track-link]');
-      if (trackLink) {
-        api.recordView('link', trackLink.dataset.trackLink).then((view) => {
-          if (view) {
-            mergeRecordedView(view);
-            renderInfoTab();
-          }
-        }).catch(() => {});
         return;
       }
       const annRow = e.target.closest('[data-view-item]');
@@ -2078,6 +2120,7 @@
       state.orgViewMode = 'table';
       renderOrgTab();
     });
+    $('btnOpenImportUsers').addEventListener('click', openImportUsersDialog);
     $('btnOrgQuickAddGroup').addEventListener('click', () => openCreateUserModal({ mode: 'group' }));
     $('btnOpenCreateUser').addEventListener('click', () => openCreateUserModal({ mode: 'member', groupName: state.selectedOrgGroup === '__all__' ? '' : state.selectedOrgGroup }));
 
@@ -2141,6 +2184,75 @@
         toast('已更新成員資料與網頁權限');
       } catch (err) {
         toast(err.message, 'error');
+      }
+    });
+
+    $('btnDeleteUser').addEventListener('click', async () => {
+      const uid = $('euId').value;
+      const name = $('euName').value.trim() || uid;
+      if (!uid) return;
+      if (!globalThis.confirm(`確定要永久刪除「${name}」嗎？刪除後其帳號與個人紀錄將一併移除且無法復原。`)) return;
+      try {
+        state.boot = await api.deleteUser(uid);
+        closeDialog('editUserDialog');
+        renderApp();
+        toast(`已刪除成員「${name}」`);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+
+    // Excel / CSV 批次匯入互動
+    $('btnDownloadExcelTpl').addEventListener('click', () => {
+      if (globalThis.DTPortalExcel?.downloadExcelTemplate) {
+        globalThis.DTPortalExcel.downloadExcelTemplate();
+        toast('已下載 Excel 匯入範本（.xlsx）');
+      }
+    });
+
+    $('excelFileInput').addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      $('importFileName').textContent = file.name;
+      try {
+        const matrix = await globalThis.DTPortalExcel.parseSpreadsheetFile(file);
+        state.importParsedRows = globalThis.DTPortalExcel.normalizeImportedRows(matrix);
+        renderImportPreview();
+      } catch (err) {
+        state.importParsedRows = [];
+        $('importPreviewWrap').hidden = true;
+        $('importPreviewSummary').textContent = err.message || '無法解析檔案';
+        $('importErrorSummary').textContent = '';
+        $('btnConfirmImportUsers').disabled = true;
+        toast(err.message || '檔案解析失敗', 'error');
+      }
+    });
+
+    $('importDuplicateMode').addEventListener('change', () => {
+      if (state.importParsedRows.length > 0) renderImportPreview();
+    });
+
+    $('btnConfirmImportUsers').addEventListener('click', async () => {
+      const superAdmin = isSuperAdmin(state.boot?.user);
+      const validRows = (state.importParsedRows || []).filter(
+        (r) => (!r.issues || r.issues.length === 0) && (r.permissionLevel < 4 || superAdmin)
+      );
+      if (validRows.length === 0) return;
+      const btn = $('btnConfirmImportUsers');
+      btn.disabled = true;
+      try {
+        const res = await api.importUsers(validRows, $('importDuplicateMode').value);
+        if (res?.bootstrap) state.boot = res.bootstrap;
+        closeDialog('importUsersDialog');
+        renderApp();
+        const parts = [`新增 ${res.created || 0} 人`];
+        if (res.updated) parts.push(`更新 ${res.updated} 人`);
+        if (res.skipped) parts.push(`略過 ${res.skipped} 人`);
+        toast(`Excel 匯入完成：${parts.join('、')}`);
+      } catch (err) {
+        toast(err.message || '匯入失敗', 'error');
+      } finally {
+        btn.disabled = false;
       }
     });
 
@@ -2238,6 +2350,7 @@
         state.boot = await api.createAnnouncement({
           title: $('nTitle').value.trim(),
           content: $('nContent').value.trim(),
+          linkUrl: $('nLinkUrl').value.trim(),
           category: $('nCategory').value,
           pinned: $('nPinned').checked,
         });
@@ -2287,6 +2400,7 @@
           state.boot = await api.updateAnnouncement(id, {
             title: $('eTitle').value.trim(),
             content: $('eDesc').value.trim(),
+            linkUrl: $('eAnnLinkUrl').value.trim(),
             category: $('eAnnCategory').value,
             pinned: $('eAnnPinned').checked,
           });
