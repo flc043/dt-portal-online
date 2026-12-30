@@ -1809,6 +1809,74 @@ body.is-text-edit-mode [data-site-text]:hover {
   color: var(--jp-ink-3);
 }
 
+.jp-dialog--xl {
+  width: min(1040px, calc(100vw - 32px));
+}
+
+/* 團隊進度：繳交狀態組織圖（已完成＝綠色 / 未完成＝紅色） */
+.dot--done-green {
+  background: #2f7d57;
+}
+
+.dot--missing-red {
+  background: #c53b32;
+}
+
+.org-status-node {
+  cursor: default;
+}
+
+.org-status-node--done {
+  background: #e8f5ee !important;
+  border: 1.5px solid #6eb892 !important;
+  color: #1f5c3d !important;
+}
+
+.org-status-node--missing {
+  background: #fdeceb !important;
+  border: 1.5px solid #e08d86 !important;
+  color: #8f241d !important;
+}
+
+.org-status-node--na {
+  background: var(--jp-subtle) !important;
+  border: 1px solid var(--jp-border) !important;
+  color: var(--jp-ink-3) !important;
+}
+
+.org-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.org-status-tag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.org-status-tag--done {
+  background: #cdebd9;
+  color: #1a5436;
+}
+
+.org-status-tag--missing {
+  background: #f8d2ce;
+  color: #8f241d;
+}
+
+.org-status-tag--na {
+  background: var(--jp-border);
+  color: var(--jp-ink-2);
+}
+
 /* ==========================================================================
    響應式設計（手機與平板）
    ========================================================================== */

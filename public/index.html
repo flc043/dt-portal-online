@@ -12,11 +12,11 @@
   <meta name="referrer" content="no-referrer" />
   <title>技術部作業平台</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=2.1.0" />
-  <script src="./roster.js?v=2.1.0" defer></script>
-  <script src="./site-text.js?v=2.1.0" defer></script>
-  <script src="./api.js?v=2.1.0" defer></script>
-  <script src="./app.js?v=2.1.0" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=2.2.0" />
+  <script src="./roster.js?v=2.2.0" defer></script>
+  <script src="./site-text.js?v=2.2.0" defer></script>
+  <script src="./api.js?v=2.2.0" defer></script>
+  <script src="./app.js?v=2.2.0" defer></script>
 </head>
 <body>
   <div id="toastStack" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
@@ -898,6 +898,29 @@
     <div class="search-dialog-foot">
       <span>支援標題與內文模糊搜尋（↑↓ 選擇 · Enter 開啟 · Esc 關閉）</span>
       <span id="globalSearchCount" class="dialog-meta"></span>
+    </div>
+  </dialog>
+  <!-- 彈窗 16：團隊進度 — 繳交狀態組織圖（已完成綠色 / 未完成紅色） -->
+  <dialog id="taskOrgStatusDialog" class="jp-dialog jp-dialog--xl">
+    <div class="dialog-head">
+      <div>
+        <h3 id="taskOrgStatusTitle">繳交進度組織圖</h3>
+        <p id="taskOrgStatusSummary" class="dialog-meta mt-xs"></p>
+      </div>
+      <button type="button" class="icon-close" data-close-dialog="taskOrgStatusDialog" aria-label="關閉">✕</button>
+    </div>
+    <div class="org-toolbar">
+      <div id="taskOrgGroupTabs" class="pill-strip"></div>
+      <div class="org-legend-bar">
+        <span class="legend-item"><span class="dot dot--done-green"></span>已完成（綠色）</span>
+        <span class="legend-item"><span class="dot dot--missing-red"></span>未完成（紅色）</span>
+        <span class="legend-item"><span class="dot dot--muted"></span>非受派對象</span>
+      </div>
+    </div>
+    <div id="taskOrgStatusWrap" class="jp-card org-canvas-card"></div>
+    <div class="dialog-foot dialog-foot--split">
+      <div id="taskOrgChaseWrap"></div>
+      <button type="button" class="btn btn-primary btn-sm" data-close-dialog="taskOrgStatusDialog">關閉</button>
     </div>
   </dialog>
 </body>

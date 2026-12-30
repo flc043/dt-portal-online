@@ -87,7 +87,7 @@
     return {
       settings: {
         ...DEFAULT_SITE_TEXT,
-        version: '2.1.0',
+        version: '2.2.0',
       },
       users,
       tasks: [
@@ -268,7 +268,7 @@
       mode: 'demo',
       user: pubUser,
       csrfToken: 'demo',
-      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}), version: '2.1.0' },
+      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}), version: '2.2.0' },
       members: activeMembers,
       tasks,
       notifications: db.notifications.filter(

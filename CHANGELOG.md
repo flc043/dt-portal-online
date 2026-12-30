@@ -3,6 +3,16 @@
 All notable changes to `dt-portal-online` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) and [Semantic Versioning](https://semver.org/lang/zh-TW/).
 
+## [2.2.0] - 2026-12-30
+### Added
+- **團隊進度「查看未交名單（組織圖）」紅綠狀態彈窗（`#taskOrgStatusDialog`）**：
+  - 將原本純文字展開的未交名單升級為四層樹狀組織圖彈窗（部門長 → Group Leader → Team Leader → Member），以**綠色（已完成）**與**紅色（未繳交／待審核／已退回）**清晰呈現各成員繳交進度，非該作業受派對象則以中性淡色標示。
+  - 內建 Group 切換分頁、各狀態人數統計，以及依層級權限限制的一鍵催繳直屬未完成成員按鈕。
+
+### Fixed
+- **修復「我的作業」頁籤切換（`全部`／`待繳交`／`已完成`）與「檢視詳情／檢視紀錄」無反應問題**：
+  - 修正前端呼叫 `api.recordView()` 與 `api.markNotificationRead()` 後誤將單筆回傳值覆寫 `state.boot` 的缺陷，改以 `mergeRecordedView()` 就地更新瀏覽紀錄與通知狀態，確保詳情彈窗與篩選切換在所有互動後皆穩定正常。
+
 ## [2.1.0] - 2026-12-29
 ### Added
 - **站內快捷模糊搜尋（`Ctrl + K`／`Cmd + K` 彈窗）**：

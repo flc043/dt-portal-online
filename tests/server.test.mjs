@@ -1131,6 +1131,15 @@ describe('dt-portal-online server & security suite', () => {
     assert(indexHtml.includes('id="searchDialog"') && indexHtml.includes('id="globalSearchInput"'), 'Fuzzy search dialog must exist');
     assert(appJs.includes("$('tabBtnOrg').hidden = !webAdmin;"), 'Org Chart tab visibility must be restricted to web admins');
     assert(appJs.includes("$('btnToggleTextEdit').hidden = !superAdmin;"), 'Live template text editing must be restricted to Lv.4 super admins');
+
+    // 10. Regression guard (v2.2.0): never overwrite state.boot with api.recordView / api.markNotificationRead,
+    //     and task org-chart status modal with green/red styles must exist
+    assert(appJs.includes('function mergeRecordedView('), 'app.js must merge recordView responses safely');
+    assert(!/state\.boot\s*=\s*await\s+api\.recordView\s*\(/.test(appJs), 'app.js must not assign api.recordView() to state.boot');
+    assert(!/state\.boot\s*=\s*await\s+api\.markNotificationRead\s*\(/.test(appJs), 'app.js must not assign api.markNotificationRead() to state.boot');
+    assert(indexHtml.includes('id="taskOrgStatusDialog"'), 'Task org-chart status dialog must exist');
+    const stylesCss = fs.readFileSync(path.join(root, 'public/styles.css'), 'utf8');
+    assert(stylesCss.includes('.org-status-node--done') && stylesCss.includes('.org-status-node--missing'), 'Green/red org status classes must exist in styles.css');
   });
 
   it('has clean JS syntax and valid api.js method bindings across all public modules', () => {

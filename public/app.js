@@ -38,6 +38,8 @@
     searchQuery: '',
     searchResults: [],
     searchSelectedIdx: 0,
+    taskOrgStatusTaskId: null,
+    taskOrgStatusGroup: '技術group 1',
   };
 
   const $ = (id) => document.getElementById(id);
@@ -219,6 +221,16 @@
     return (state.boot?.views || []).filter((v) => v.itemType === itemType && v.itemId === itemId);
   }
 
+  function mergeRecordedView(view) {
+    if (!view || !state.boot) return;
+    if (!Array.isArray(state.boot.views)) state.boot.views = [];
+    const idx = state.boot.views.findIndex(
+      (v) => v.itemType === view.itemType && v.itemId === view.itemId && v.userId === view.userId
+    );
+    if (idx >= 0) state.boot.views[idx] = view;
+    else state.boot.views.unshift(view);
+  }
+
   function memberById(uid) {
     const pool = state.boot?.allUsers || state.boot?.members || [];
     return pool.find((m) => m.id === uid) || null;
@@ -268,7 +280,7 @@
     roleBadge.className = `perm-pill ${superAdmin ? 'perm-pill--super' : webAdmin ? 'perm-pill--admin' : canManageContent ? 'perm-pill--editor' : ''}`;
 
     const modeTag = boot.mode === 'demo' ? '展示模式' : '';
-    $('footerMeta').textContent = `${settings.deptName || '技術部'} · v${settings.version || '2.1.0'}${modeTag ? ` · ${modeTag}` : ''}`;
+    $('footerMeta').textContent = `${settings.deptName || '技術部'} · v${settings.version || '2.2.0'}${modeTag ? ` · ${modeTag}` : ''}`;
 
     // 依 4 級權限顯示／隱藏入口：
     // - 權限 4（最高權限）：可編輯全站模板文字與設定權限 4
@@ -469,34 +481,234 @@
             <div class="progress-foot">
               <span>${missing.length === 0 ? '全數完成' : `尚有 ${missing.length} 人未完成`}</span>
               <div class="row-actions">
-                <button type="button" class="link-btn" data-toggle-team-detail="${esc(t.id)}">${isExpanded ? '收合名單' : '查看未交名單'}</button>
+                <button type="button" class="btn btn-ghost btn-xs" data-open-task-org="${esc(t.id)}">查看未交名單（組織圖）</button>
                 <button type="button" class="link-btn" data-open-viewers="task:${esc(t.id)}">點閱名單 (${viewCount})</button>
                 ${canCreateContent(me) && chaseTargets.length > 0 ? `<button type="button" class="btn btn-ghost btn-xs" data-chase-task="${esc(t.id)}">催繳直屬 (${chaseTargets.length})</button>` : ''}
                 ${canEditTask ? `<button type="button" class="btn btn-ghost btn-xs" data-edit-item="task:${esc(t.id)}">編輯</button>` : ''}
                 ${canDeleteTask ? `<button type="button" class="btn btn-danger-ghost btn-xs" data-delete-item="task:${esc(t.id)}">刪除</button>` : ''}
               </div>
             </div>
-
-            ${isExpanded ? `
-              <div class="progress-details">
-                <div class="dialog-meta">未完成名單（${missing.length} 人）：</div>
-                <div class="member-chip-list">
-                  ${missing.length === 0
-                    ? '<span class="dialog-meta">無未完成人員</span>'
-                    : missing.map((m) => {
-                        const s = subMap.get(m.id);
-                        const suffix = s?.status === 'pending' ? '（待審核）' : s?.status === 'rejected' ? '（已退回）' : '';
-                        return `<span class="member-chip">${esc(m.displayName)}${esc(suffix)}</span>`;
-                      }).join('')}
-                </div>
-              </div>
-            ` : ''}
           </div>
         `;
       })
       .join('');
 
     wrap.innerHTML = html;
+  }
+
+  /** 開啟團隊進度「繳交狀態組織圖」彈窗（已完成＝綠色，未完成＝紅色） */
+  function openTaskOrgStatusDialog(taskId) {
+    const task = (state.boot?.tasks || []).find((t) => t.id === taskId);
+    if (!task) return;
+    state.taskOrgStatusTaskId = taskId;
+
+    const me = state.boot.user;
+    const canSeeAllGroups = isWebAdmin(me) || me.role === 'dept_head';
+    if (task.targetGroup && task.targetGroup !== 'all') {
+      state.taskOrgStatusGroup = task.targetGroup;
+    } else if (!canSeeAllGroups && me.groupName && me.groupName !== '技術部') {
+      state.taskOrgStatusGroup = me.groupName;
+    } else {
+      const groups = getGroupList(state.boot.members || []);
+      if (!groups.includes(state.taskOrgStatusGroup)) {
+        state.taskOrgStatusGroup = groups[0] || '__all__';
+      }
+    }
+
+    renderTaskOrgStatusDialog();
+    openDialog('taskOrgStatusDialog');
+  }
+
+  function renderTaskOrgStatusDialog() {
+    const boot = state.boot;
+    const me = boot?.user;
+    const task = (boot?.tasks || []).find((t) => t.id === state.taskOrgStatusTaskId);
+    if (!task || !me) return;
+
+    const canSeeAllGroups = isWebAdmin(me) || me.role === 'dept_head';
+    const activeMembers = (boot.members || []).filter((m) => m.active);
+    const applicableSet = new Set(task.applicableUserIds || []);
+    const subMap = new Map((task.submissions || []).map((s) => [s.userId, s]));
+
+    // 依使用者權限過濾可見人員範圍
+    const visibleMembers = activeMembers.filter((m) => {
+      if (canSeeAllGroups) {
+        if (task.targetGroup && task.targetGroup !== 'all' && m.role !== 'dept_head' && m.groupName !== task.targetGroup) {
+          return false;
+        }
+        return true;
+      }
+      if (m.role === 'dept_head') return false;
+      if (m.groupName !== me.groupName) return false;
+      if (me.role !== 'group_leader' && me.teamName && m.role !== 'group_leader' && m.teamName !== me.teamName) return false;
+      return true;
+    });
+
+    const visibleApplicable = visibleMembers.filter((m) => applicableSet.has(m.id));
+    const doneCount = visibleApplicable.filter((m) => subMap.get(m.id)?.status === 'confirmed').length;
+    const missingCount = visibleApplicable.length - doneCount;
+    const pct = visibleApplicable.length ? Math.round((doneCount / visibleApplicable.length) * 100) : 0;
+
+    $('taskOrgStatusTitle').textContent = `繳交狀態組織圖：${task.title}`;
+    $('taskOrgStatusSummary').textContent = `已完成 ${doneCount} 人（綠） ・ 未完成 ${missingCount} 人（紅） ・ 完成率 ${pct}%`;
+
+    const groups = getGroupList(visibleMembers);
+    if (state.taskOrgStatusGroup !== '__all__' && !groups.includes(state.taskOrgStatusGroup)) {
+      state.taskOrgStatusGroup = groups[0] || '__all__';
+    }
+
+    const tabsWrap = $('taskOrgGroupTabs');
+    if (groups.length > 1) {
+      tabsWrap.innerHTML = groups
+        .map((g) => {
+          const gApp = visibleApplicable.filter((m) => m.groupName === g);
+          const gDone = gApp.filter((m) => subMap.get(m.id)?.status === 'confirmed').length;
+          return `<button type="button" class="jp-pill ${state.taskOrgStatusGroup === g ? 'is-active' : ''}" data-task-org-group="${esc(g)}">${esc(g)} (${gDone}/${gApp.length})</button>`;
+        })
+        .join('') + `<button type="button" class="jp-pill ${state.taskOrgStatusGroup === '__all__' ? 'is-active' : ''}" data-task-org-group="__all__">檢視全部 Group</button>`;
+    } else {
+      tabsWrap.innerHTML = groups.length === 1 ? `<span class="badge badge--neutral">${esc(groups[0])}</span>` : '';
+    }
+
+    const getStatusMeta = (u) => {
+      if (!applicableSet.has(u.id)) {
+        return { nodeCls: 'org-status-node--na', tagCls: 'org-status-tag--na', label: '非受派' };
+      }
+      const s = subMap.get(u.id);
+      if (s?.status === 'confirmed') {
+        return { nodeCls: 'org-status-node--done', tagCls: 'org-status-tag--done', label: '已完成' };
+      }
+      if (s?.status === 'pending') {
+        return { nodeCls: 'org-status-node--missing', tagCls: 'org-status-tag--missing', label: '待審核' };
+      }
+      if (s?.status === 'rejected') {
+        return { nodeCls: 'org-status-node--missing', tagCls: 'org-status-tag--missing', label: '已退回' };
+      }
+      return { nodeCls: 'org-status-node--missing', tagCls: 'org-status-tag--missing', label: '未繳交' };
+    };
+
+    const targetGroups = state.taskOrgStatusGroup === '__all__' ? groups : [state.taskOrgStatusGroup].filter(Boolean);
+    const deptHeads = visibleMembers.filter((u) => u.role === 'dept_head');
+
+    const renderGroupStatusBlock = (gName) => {
+      const gUsers = visibleMembers.filter((u) => u.groupName === gName && u.role !== 'dept_head');
+      const gLeaders = gUsers.filter((u) => u.role === 'group_leader');
+      const teamUsers = gUsers.filter((u) => u.role !== 'group_leader');
+      const teamNames = Array.from(new Set(teamUsers.map((u) => u.teamName || '未分組'))).sort((a, b) =>
+        a.localeCompare(b, 'zh-Hant', { numeric: true })
+      );
+
+      const teamCols = teamNames
+        .map((tName) => {
+          const tMembers = teamUsers.filter((u) => (u.teamName || '未分組') === tName);
+          const leaders = tMembers.filter((u) => u.role === 'leader');
+          const members = tMembers.filter((u) => u.role !== 'leader');
+          const tApp = tMembers.filter((u) => applicableSet.has(u.id));
+          const tDone = tApp.filter((u) => subMap.get(u.id)?.status === 'confirmed').length;
+
+          const leaderHtml = leaders.length
+            ? leaders
+                .map((u) => {
+                  const st = getStatusMeta(u);
+                  return `
+                    <div class="org-status-chip org-status-node ${st.nodeCls} mt-xs">
+                      <span>${esc(u.displayName)}</span>
+                      <span class="org-status-tag ${st.tagCls}">${esc(st.label)}</span>
+                    </div>
+                  `;
+                })
+                .join('')
+            : '';
+
+          const memberHtml = members
+            .map((u) => {
+              const st = getStatusMeta(u);
+              return `
+                <div class="org-member-card org-status-node ${st.nodeCls}">
+                  <span>${esc(u.displayName)}</span>
+                  <span class="org-status-tag ${st.tagCls}">${esc(st.label)}</span>
+                </div>
+              `;
+            })
+            .join('');
+
+          return `
+            <div class="org-team-col">
+              <div class="org-team-leader-box">
+                <div class="org-team-title">${esc(tName)}（${tDone}/${tApp.length} 完成）</div>
+                ${leaderHtml}
+              </div>
+              <div class="org-spine">
+                ${memberHtml || '<div class="dialog-meta">無成員</div>'}
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+
+      return `
+        <div class="org-tree-stage">
+          <div class="org-tier-box org-tier-box--group">
+            <div class="org-tier-kicker">Group Leader ・ ${esc(gName)}</div>
+            <div class="org-tier-chips">
+              ${gLeaders.length
+                ? gLeaders
+                    .map((u) => {
+                      const st = getStatusMeta(u);
+                      return `
+                        <span class="org-status-chip org-status-node ${st.nodeCls}">
+                          <span>${esc(u.displayName)}</span>
+                          <span class="org-status-tag ${st.tagCls}">${esc(st.label)}</span>
+                        </span>
+                      `;
+                    })
+                    .join('')
+                : '<span class="org-tier-kicker">無 Group Leader</span>'}
+            </div>
+          </div>
+          <div class="org-stem"></div>
+          <div class="org-teams-row">
+            ${teamCols}
+          </div>
+        </div>
+      `;
+    };
+
+    const deptBlock = deptHeads.length
+      ? `
+        <div class="org-tier-box org-tier-box--dept">
+          <div class="org-tier-kicker">部門長 ・ ${esc(siteText('deptName'))}</div>
+          <div class="org-tier-chips">
+            ${deptHeads
+              .map((u) => {
+                const st = getStatusMeta(u);
+                return `
+                  <span class="org-status-chip org-status-node ${st.nodeCls}">
+                    <span>${esc(u.displayName)}</span>
+                    <span class="org-status-tag ${st.tagCls}">${esc(st.label)}</span>
+                  </span>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+        <div class="org-stem"></div>
+      `
+      : '';
+
+    $('taskOrgStatusWrap').innerHTML = `
+      <div class="org-tree-stage">
+        ${deptBlock}
+        <div class="org-group-stack">
+          ${targetGroups.length ? targetGroups.map(renderGroupStatusBlock).join('') : '<div class="empty-state">目前沒有可顯示的組織成員。</div>'}
+        </div>
+      </div>
+    `;
+
+    const chaseTargets = visibleApplicable.filter((m) => subMap.get(m.id)?.status !== 'confirmed' && isSubordinateOf(me, m));
+    $('taskOrgChaseWrap').innerHTML = canCreateContent(me) && chaseTargets.length > 0
+      ? `<button type="button" class="btn btn-ghost btn-sm" data-dialog-chase-task="${esc(task.id)}">發送催繳通知給直屬未完成人員 (${chaseTargets.length})</button>`
+      : '';
   }
 
   // =========================================================================
@@ -865,11 +1077,11 @@
     if (!task) return;
     state.detailTaskId = taskId;
 
-    // 記錄瀏覽
+    // 記錄瀏覽（僅更新 state.boot.views，絕不可覆寫整個 state.boot）
     try {
-      const updated = await api.recordView('task', taskId);
-      if (updated) {
-        state.boot = updated;
+      const view = await api.recordView('task', taskId);
+      if (view) {
+        mergeRecordedView(view);
         renderTeamTab();
       }
     } catch (_) {
@@ -1421,9 +1633,9 @@
       state.infoSubTab = 'announcements';
       switchTab('info');
       renderInfoTab();
-      api.recordView('announcement', item.id).then((updated) => {
-        if (updated) {
-          state.boot = updated;
+      api.recordView('announcement', item.id).then((view) => {
+        if (view) {
+          mergeRecordedView(view);
           renderInfoTab();
         }
       }).catch(() => {});
@@ -1439,9 +1651,9 @@
           toast(`路徑：${item.url}`);
         }
       }
-      api.recordView('link', item.id).then((updated) => {
-        if (updated) {
-          state.boot = updated;
+      api.recordView('link', item.id).then((view) => {
+        if (view) {
+          mergeRecordedView(view);
           renderInfoTab();
         }
       }).catch(() => {});
@@ -1603,7 +1815,10 @@
     $('btnNotifMobile').addEventListener('click', renderNotifDialog);
     $('btnMarkAllRead').addEventListener('click', async () => {
       try {
-        state.boot = await api.markNotificationRead({ all: true });
+        await api.markNotificationRead({ all: true });
+        (state.boot?.notifications || []).forEach((n) => {
+          n.isRead = true;
+        });
         renderApp();
         renderNotifDialog();
       } catch (err) {
@@ -1703,12 +1918,9 @@
     });
 
     $('teamOverviewList').addEventListener('click', async (e) => {
-      const toggleBtn = e.target.closest('[data-toggle-team-detail]');
-      if (toggleBtn) {
-        const id = toggleBtn.dataset.toggleTeamDetail;
-        if (state.expandedTeamTasks.has(id)) state.expandedTeamTasks.delete(id);
-        else state.expandedTeamTasks.add(id);
-        renderTeamTab();
+      const openOrgBtn = e.target.closest('[data-open-task-org]');
+      if (openOrgBtn) {
+        openTaskOrgStatusDialog(openOrgBtn.dataset.openTaskOrg);
         return;
       }
       const viewersBtn = e.target.closest('[data-open-viewers]');
@@ -1746,6 +1958,28 @@
         } catch (err) {
           toast(err.message, 'error');
         }
+      }
+    });
+
+    // 團隊進度「繳交狀態組織圖」彈窗內 Group 切換與直屬催繳
+    $('taskOrgGroupTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-task-org-group]');
+      if (!btn) return;
+      state.taskOrgStatusGroup = btn.dataset.taskOrgGroup;
+      renderTaskOrgStatusDialog();
+    });
+
+    $('taskOrgChaseWrap').addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-dialog-chase-task]');
+      if (!btn) return;
+      try {
+        const res = await api.sendChase(btn.dataset.dialogChaseTask);
+        if (res?.bootstrap) state.boot = res.bootstrap;
+        renderApp();
+        renderTaskOrgStatusDialog();
+        toast(`已發送催繳通知給 ${res.notifiedCount} 位直屬同仁`);
+      } catch (err) {
+        toast(err.message, 'error');
       }
     });
 
@@ -1793,9 +2027,9 @@
           toast(`路徑：${url}`);
         }
         try {
-          const updated = await api.recordView('link', copyBtn.dataset.copyLink);
-          if (updated) {
-            state.boot = updated;
+          const view = await api.recordView('link', copyBtn.dataset.copyLink);
+          if (view) {
+            mergeRecordedView(view);
             renderInfoTab();
           }
         } catch (_) {}
@@ -1803,9 +2037,9 @@
       }
       const trackLink = e.target.closest('[data-track-link]');
       if (trackLink) {
-        api.recordView('link', trackLink.dataset.trackLink).then((updated) => {
-          if (updated) {
-            state.boot = updated;
+        api.recordView('link', trackLink.dataset.trackLink).then((view) => {
+          if (view) {
+            mergeRecordedView(view);
             renderInfoTab();
           }
         }).catch(() => {});
@@ -1814,9 +2048,9 @@
       const annRow = e.target.closest('[data-view-item]');
       if (annRow) {
         const [t, id] = annRow.dataset.viewItem.split(':');
-        api.recordView(t, id).then((updated) => {
-          if (updated) {
-            state.boot = updated;
+        api.recordView(t, id).then((view) => {
+          if (view) {
+            mergeRecordedView(view);
             renderInfoTab();
           }
         }).catch(() => {});
