@@ -15,7 +15,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { initDatabase } from './db.mjs';
+import { initDatabaseAdapter } from './db.mjs';
 import { createLoginRateLimiter } from './auth.mjs';
 import { HttpError, handleApiRequest, sendJson } from './routes.mjs';
 
@@ -134,16 +134,19 @@ export function loadDotEnvFile(envPath = path.resolve(__dirname, '../.env')) {
 }
 
 /**
- * 建立 HTTP 伺服器與 SQLite 連線實例（同時供 CLI 啟動與 tests/server.test.mjs 呼叫）
- * @param {object} [options] 可自訂 dbPath（測試時傳 ':memory:'）、cookieSecure、sessionDays、adminInitPassword
+ * 建立 HTTP 伺服器與雙引擎資料庫連線實例（SQLite / PostgreSQL，供 CLI 啟動與測試呼叫）
+ * @param {object} [options] 可自訂 databaseUrl、dbPath（測試時傳 ':memory:'）、cookieSecure、sessionDays、adminInitPassword
  */
-export function createAppServer({
+export async function createAppServer({
+  databaseUrl = process.env.DATABASE_URL || '',
   dbPath = process.env.DB_PATH || path.resolve(__dirname, '../data/portal.sqlite'),
+  pgSsl = process.env.PGSSL === 'true',
+  pgPool = null,
   cookieSecure = process.env.COOKIE_SECURE === 'true',
   sessionDays = Number.parseInt(process.env.SESSION_DAYS || '7', 10) || 7,
   adminInitPassword = process.env.ADMIN_INIT_PASSWORD || 'Admin@2026',
 } = {}) {
-  const db = initDatabase(dbPath, { adminInitPassword });
+  const db = await initDatabaseAdapter({ databaseUrl, dbPath, adminInitPassword, pgSsl, pgPool });
   const rateLimiter = createLoginRateLimiter();
 
   const server = http.createServer(async (req, res) => {
@@ -173,13 +176,9 @@ export function createAppServer({
     }
   });
 
-  // 伺服器關閉時安全關閉 SQLite 連線，避免資料鎖定
+  // 伺服器關閉時安全關閉資料庫連線
   server.on('close', () => {
-    try {
-      db.close();
-    } catch {
-      // ignore
-    }
+    Promise.resolve(db.close()).catch(() => {});
   });
 
   return { server, db };
@@ -190,9 +189,16 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
 if (isMain) {
   loadDotEnvFile();
   const host = process.env.HOST || '127.0.0.1';
-  const port = Number.parseInt(process.env.PORT || '3000', 10) || 3000;
-  const { server } = createAppServer();
-  server.listen(port, host, () => {
-    console.log(`[DT首頁 內網線上版] 已啟動於 http://${host}:${port}`);
-  });
+  const port = Number.parseInt(process.env.PORT || '8080', 10) || 8080;
+  createAppServer()
+    .then(({ server, db }) => {
+      const engineLabel = db.dialect === 'postgres' ? 'PostgreSQL（pgAdmin4 相容）' : 'SQLite 本機檔案';
+      server.listen(port, host, () => {
+        console.log(`[技術部作業平台] 已啟動於 http://${host}:${port}（資料庫引擎：${engineLabel}）`);
+      });
+    })
+    .catch((err) => {
+      console.error('[啟動失敗]', err?.message || err);
+      process.exit(1);
+    });
 }

@@ -286,7 +286,7 @@
     roleBadge.className = `perm-pill ${superAdmin ? 'perm-pill--super' : webAdmin ? 'perm-pill--admin' : canManageContent ? 'perm-pill--editor' : ''}`;
 
     const modeTag = boot.mode === 'demo' ? '展示模式' : '';
-    $('footerMeta').textContent = `${settings.deptName || '技術部'} · v${settings.version || '2.3.2'}${modeTag ? ` · ${modeTag}` : ''}`;
+    $('footerMeta').textContent = `${settings.deptName || '技術部'} · v${settings.version || '2.4.0'}${modeTag ? ` · ${modeTag}` : ''}`;
 
     // 依 4 級權限顯示／隱藏入口：
     // - 權限 4（最高權限）：可編輯全站模板文字與設定權限 4

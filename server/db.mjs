@@ -19,6 +19,7 @@ import crypto from 'node:crypto';
 import vm from 'node:vm';
 import { DatabaseSync } from 'node:sqlite';
 import { hashPassword } from './auth.mjs';
+import { createPostgresAdapter, createSqliteAdapter } from './db-adapter.mjs';
 
 /**
  * 在隔離沙盒執行前端 IIFE 腳本並取出掛載於 globalThis 的物件
@@ -309,7 +310,7 @@ function seedInitialData(db, adminInitPassword) {
     insertSetting.run('deptName', DEPT_NAME);
     insertSetting.run('subtitle', DEFAULT_SITE_TEXT.subtitle);
     insertSetting.run('updatedBy', DEFAULT_SITE_TEXT.updatedBy);
-    insertSetting.run('version', '2.3.2');
+    insertSetting.run('version', '2.4.0');
 
     const insertUser = db.prepare(`
       INSERT INTO users (id, username, display_name, group_name, team_name, email, role, permission_level, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
@@ -420,9 +421,279 @@ function seedInitialData(db, adminInitPassword) {
   }
 }
 
-export function getPortalSettings(db) {
-  const rows = db.prepare('SELECT key, value FROM settings').all();
-  const obj = { ...DEFAULT_SITE_TEXT, version: '2.3.2' };
+export async function initPostgresSchemaAndSeed(adapter, adminInitPassword = 'Admin@2026') {
+  await adapter.exec(`
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      username TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL,
+      group_name TEXT NOT NULL DEFAULT '未分組',
+      team_name TEXT NOT NULL DEFAULT '',
+      email TEXT NOT NULL DEFAULT '',
+      role TEXT NOT NULL CHECK (role IN ('dept_head', 'group_leader', 'leader', 'member')),
+      permission_level INTEGER NOT NULL DEFAULT 1 CHECK (permission_level IN (1, 2, 3, 4)),
+      password_hash TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1,
+      notify_popup INTEGER NOT NULL DEFAULT 1,
+      notify_desktop INTEGER NOT NULL DEFAULT 1,
+      remind_days INTEGER NOT NULL DEFAULT 3,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(username));
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      csrf_token TEXT NOT NULL,
+      expires_at BIGINT NOT NULL,
+      created_at BIGINT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_exp ON sessions(expires_at);
+
+    CREATE TABLE IF NOT EXISTS tasks (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      task_type TEXT NOT NULL CHECK (task_type IN ('routine', 'once')),
+      cycle TEXT NOT NULL DEFAULT '每月',
+      tracker_level TEXT NOT NULL CHECK (tracker_level IN ('dept', 'team', 'both')),
+      target_group TEXT NOT NULL DEFAULT 'all',
+      target_team TEXT NOT NULL DEFAULT 'all',
+      due_date TEXT NOT NULL DEFAULT '',
+      link_url TEXT NOT NULL DEFAULT '',
+      track_missing INTEGER NOT NULL DEFAULT 1,
+      created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT '',
+      updated_by TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS submissions (
+      task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      status TEXT NOT NULL CHECK (status IN ('pending', 'confirmed', 'rejected')),
+      note TEXT NOT NULL DEFAULT '',
+      reject_reason TEXT NOT NULL DEFAULT '',
+      submitted_at TEXT NOT NULL,
+      reviewed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+      reviewed_at TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (task_id, user_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      type TEXT NOT NULL DEFAULT 'reminder',
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+      is_read INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, is_read, created_at);
+
+    CREATE TABLE IF NOT EXISTS announcements (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      content TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT '重要',
+      pinned INTEGER NOT NULL DEFAULT 0,
+      link_url TEXT NOT NULL DEFAULT '',
+      author TEXT NOT NULL DEFAULT '',
+      date TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT '',
+      updated_by TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS links (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      subtitle TEXT NOT NULL DEFAULT '',
+      type TEXT NOT NULL DEFAULT 'web',
+      url TEXT NOT NULL DEFAULT '#',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT '',
+      updated_by TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS item_views (
+      item_type TEXT NOT NULL CHECK (item_type IN ('task', 'announcement', 'link')),
+      item_id TEXT NOT NULL,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      first_viewed_at TEXT NOT NULL,
+      last_viewed_at TEXT NOT NULL,
+      view_count INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY (item_type, item_id, user_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_item_views_item ON item_views(item_type, item_id);
+    CREATE INDEX IF NOT EXISTS idx_item_views_user ON item_views(user_id);
+  `);
+
+  // 確保舊版 PostgreSQL 資料庫也能自動補齊欄位
+  await adapter.exec("ALTER TABLE announcements ADD COLUMN IF NOT EXISTS link_url TEXT NOT NULL DEFAULT '';");
+  await adapter.exec("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS link_url TEXT NOT NULL DEFAULT '';");
+  await adapter.exec("ALTER TABLE tasks ADD COLUMN IF NOT EXISTS target_team TEXT NOT NULL DEFAULT 'all';");
+
+  const countRow = await adapter.get('SELECT COUNT(*) AS cnt FROM users');
+  if (Number(countRow?.cnt || 0) > 0) return;
+
+  const now = nowIsoMinute();
+  const memberDefaultPwd = hashPassword('Member@2026');
+  const adminPwd = hashPassword(adminInitPassword);
+
+  await adapter.transaction(async (tx) => {
+    const upsertSetting =
+      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value';
+    await tx.run(upsertSetting, ['deptName', DEPT_NAME]);
+    await tx.run(upsertSetting, ['subtitle', DEFAULT_SITE_TEXT.subtitle]);
+    await tx.run(upsertSetting, ['updatedBy', DEFAULT_SITE_TEXT.updatedBy]);
+    await tx.run(upsertSetting, ['version', '2.4.0']);
+
+    const roster = generateTechDeptRoster();
+    for (const u of roster) {
+      await tx.run(
+        `INSERT INTO users (id, username, display_name, group_name, team_name, email, role, permission_level, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 3, ?)`,
+        [
+          u.id,
+          u.username,
+          u.displayName,
+          u.groupName,
+          u.teamName,
+          u.email,
+          u.role,
+          u.permissionLevel ?? 1,
+          (u.permissionLevel ?? 1) >= 4 ? adminPwd : memberDefaultPwd,
+          now,
+        ]
+      );
+    }
+
+    const seedTasks = [
+      ['t01', '每月工時表核對', '確認加班與請假紀錄無誤後送出', 'routine', '每月', 'dept', 'all', 'all', nowIsoMinute(16), 'https://portal.example.local/timesheet', 1, 'u_admin'],
+      ['t02', '年底資訊安全宣導測驗', '完成部門資安宣導測驗並保留完成編號', 'once', '單次', 'both', 'all', 'all', nowIsoMinute(-18), 'https://portal.example.local/security-quiz', 1, 'u_admin'],
+      ['t03', '技術group 1 第1組每週工作週報', '於共用週報區填寫本週進度與下週重點', 'routine', '每週', 'team', '技術group 1', '第1組', nowIsoMinute(42), '', 1, 'u_wang'],
+      ['t04', '技術group 2 第1組設備校驗紀錄', '確認技術group 2 第1組測試機台標籤與校驗日期', 'once', '單次', 'team', '技術group 2', '第1組', nowIsoMinute(96), '', 1, 'u_chang'],
+      ['t05', '部門設備盤點表', '核對配發筆電與資產編號', 'routine', '每季', 'dept', 'all', 'all', nowIsoMinute(168), '', 0, 'u_admin'],
+    ];
+    for (const t of seedTasks) {
+      await tx.run(
+        `INSERT INTO tasks (id, title, description, task_type, cycle, tracker_level, target_group, target_team, due_date, link_url, track_missing, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [...t, now]
+      );
+    }
+
+    const seedSubs = [
+      ['t01', 'u_admin', 'confirmed', '已於系統確認', '', now, null, now],
+      ['t01', 'u_wang', 'confirmed', '第一組工時已核對', '', now, null, now],
+      ['t01', 'u_chen', 'confirmed', '已完成核對', '', now, null, now],
+      ['t01', 'u_wu', 'confirmed', 'OK', '', now, null, now],
+      ['t02', 'u_admin', 'confirmed', '測驗 100 分', '', now, null, now],
+      ['t02', 'u_wang', 'confirmed', '完成編號 #A8821', '', now, null, now],
+      ['t03', 'u_chen', 'confirmed', '已上傳至週報夾', '', now, null, now],
+      ['t05', 'u_admin', 'confirmed', '', '', now, null, now],
+      ['t05', 'u_wang', 'confirmed', '', '', now, null, now],
+      ['t05', 'u_chen', 'confirmed', '', '', now, null, now],
+      ['t05', 'u_chang', 'confirmed', '', '', now, null, now],
+      ['t05', 'u_lee', 'confirmed', '', '', now, null, now],
+      ['t05', 'u_wu', 'confirmed', '', '', now, null, now],
+    ];
+    for (const s of seedSubs) {
+      await tx.run(
+        `INSERT INTO submissions (task_id, user_id, status, note, reject_reason, submitted_at, reviewed_by, reviewed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        s
+      );
+    }
+
+    await tx.run(
+      `INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
+      [newId('n'), 'u_lee', 'chase', '主管催繳提醒：年底資訊安全宣導測驗', '此項單次作業已超過截止時間，請盡速完成並於系統點選「回報已繳交」。', 't02', now]
+    );
+
+    const today = todayDateStr();
+    await tx.run(
+      `INSERT INTO announcements (id, title, content, category, pinned, link_url, author, date, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ['a01', '技術部作業平台啟用說明', '即日起請使用個人帳號登入，系統將自動追蹤個人待辦作業，並在到期前自動跳出通知提醒。', '重要', 1, 'https://portal.example.local/guide', '部門行政窗口', today, now]
+    );
+    await tx.run(
+      `INSERT INTO announcements (id, title, content, category, pinned, link_url, author, date, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ['a02', '部門週會簡報格式更新', '自本週起統一使用新版週報公版，請各組於每週五前完成回報。', '例行', 0, '', '部門主管', today, now]
+    );
+
+    const seedLinks = [
+      ['l01', '部門共用檔案入口', '共用檔案伺服器（點此複製路徑）', 'folder', '\\\\fileserver\\技術部\\共用資料夾'],
+      ['l02', '週報簡報公版', '最新部門公版範本（點此複製路徑）', 'ppt', '\\\\fileserver\\技術部\\公版\\週報簡報公版.pptx'],
+      ['l03', '資安宣導教材與 SOP', '部門知識庫文件（點此複製路徑）', 'pdf', '\\\\fileserver\\技術部\\SOP\\資安宣導教材.pdf'],
+      ['l04', '差勤與表單系統', '網頁系統（點擊直接開啟）', 'web', 'https://portal.example.local/hr'],
+    ];
+    for (const l of seedLinks) {
+      await tx.run('INSERT INTO links (id, title, subtitle, type, url, created_at) VALUES (?, ?, ?, ?, ?, ?)', [...l, now]);
+    }
+
+    const seedViews = [
+      ['task', 't01', 'u_admin', now, now, 2],
+      ['task', 't01', 'u_wang', now, now, 1],
+      ['task', 't01', 'u_chen', now, now, 1],
+      ['task', 't01', 'u_wu', now, now, 1],
+      ['task', 't02', 'u_admin', now, now, 2],
+      ['task', 't02', 'u_wang', now, now, 1],
+      ['task', 't02', 'u_chang', now, now, 2],
+      ['announcement', 'a01', 'u_admin', now, now, 1],
+      ['announcement', 'a01', 'u_wang', now, now, 1],
+      ['announcement', 'a01', 'u_wu', now, now, 1],
+    ];
+    for (const v of seedViews) {
+      await tx.run(
+        `INSERT INTO item_views (item_type, item_id, user_id, first_viewed_at, last_viewed_at, view_count)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        v
+      );
+    }
+  });
+}
+
+/**
+ * 雙引擎資料庫初始化入口：
+ * - 若有設定 databaseUrl（postgres:// 或 postgresql://）→ 自動啟用 PostgreSQL（pgAdmin4 可直接管理）
+ * - 否則 → 使用 Node.js 內建 SQLite（零外部相依）
+ */
+export async function initDatabaseAdapter({
+  databaseUrl = process.env.DATABASE_URL || '',
+  dbPath,
+  adminInitPassword = 'Admin@2026',
+  pgSsl = process.env.PGSSL === 'true',
+  pgPool = null,
+} = {}) {
+  const cleanUrl = String(databaseUrl || '').trim();
+  if (pgPool || /^postgres(ql)?:\/\//i.test(cleanUrl)) {
+    const adapter = await createPostgresAdapter(cleanUrl, { ssl: pgSsl, poolInstance: pgPool });
+    await initPostgresSchemaAndSeed(adapter, adminInitPassword);
+    return adapter;
+  }
+  const sqliteDb = initDatabase(dbPath, { adminInitPassword });
+  return createSqliteAdapter(sqliteDb);
+}
+
+export async function getPortalSettings(db) {
+  const rows = await db.all('SELECT key, value FROM settings');
+  const obj = { ...DEFAULT_SITE_TEXT, version: '2.4.0' };
   for (const r of rows) obj[r.key] = r.value;
   return obj;
 }

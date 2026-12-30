@@ -111,21 +111,17 @@ function getClientIp(req) {
 }
 
 /** 依 Cookie 中的 dt_sid 查詢有效且未過期的 Session 與啟用中帳號；未登入則回傳 null */
-function getAuthContext(db, req) {
+async function getAuthContext(db, req) {
   const cookies = parseCookies(req.headers.cookie);
   const rawToken = cookies.get(SESSION_COOKIE_NAME);
   if (!rawToken) return null;
 
   const tokenHash = hashSessionToken(rawToken);
   const nowMs = Date.now();
-  const row = db
-    .prepare(
-      `SELECT s.id AS session_id, s.csrf_token, s.expires_at, u.*
+  const row = (await db.get(`SELECT s.id AS session_id, s.csrf_token, s.expires_at, u.*
        FROM sessions s
        JOIN users u ON u.id = s.user_id
-       WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`
-    )
-    .get(tokenHash, nowMs);
+       WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`, [tokenHash, nowMs]));
 
   if (!row) return null;
   return {
@@ -262,19 +258,15 @@ function canUserViewTask(user, taskRow) {
  * 打包目前登入者可見的全站快照（供登入成功、頁面刷新及每次寫入後立即刷新 UI 使用）
  * 會在此層自動過濾非關聯作業、提交紀錄與瀏覽紀錄，並自動隱藏已完成作業的舊提醒通知。
  */
-function buildBootstrapPayload(db, ctx) {
-  const settings = getPortalSettings(db);
-  const activeUsers = db
-    .prepare('SELECT * FROM users WHERE active = 1 ORDER BY group_name ASC, team_name ASC, role ASC, display_name ASC')
-    .all()
+async function buildBootstrapPayload(db, ctx) {
+  const settings = await getPortalSettings(db);
+  const activeUsers = (await db.all('SELECT * FROM users WHERE active = 1 ORDER BY group_name ASC, team_name ASC, role ASC, display_name ASC'))
     .map(sanitizeUserPublic);
 
-  const taskRows = db
-    .prepare('SELECT * FROM tasks ORDER BY created_at DESC')
-    .all()
+  const taskRows = (await db.all('SELECT * FROM tasks ORDER BY created_at DESC'))
     .filter((t) => canUserViewTask(ctx.user, t));
   const visibleTaskIds = new Set(taskRows.map((t) => t.id));
-  const subRows = db.prepare('SELECT * FROM submissions').all();
+  const subRows = (await db.all('SELECT * FROM submissions'));
 
   const subsByTask = new Map();
   const myDoneTaskIds = new Set();
@@ -322,9 +314,7 @@ function buildBootstrapPayload(db, ctx) {
 
   // 自動過濾掉已完成／已回報作業的舊提醒通知（new_task / chase / rejected / reminder）
   const actionableNotifTypes = new Set(['new_task', 'chase', 'rejected', 'reminder']);
-  const notifications = db
-    .prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY is_read ASC, created_at DESC LIMIT 60')
-    .all(ctx.user.id)
+  const notifications = (await db.all('SELECT * FROM notifications WHERE user_id = ? ORDER BY is_read ASC, created_at DESC LIMIT 60', [ctx.user.id]))
     .filter((n) => !(n.task_id && actionableNotifTypes.has(n.type) && myDoneTaskIds.has(n.task_id)))
     .map((n) => ({
       id: n.id,
@@ -336,9 +326,7 @@ function buildBootstrapPayload(db, ctx) {
       createdAt: n.created_at,
     }));
 
-  const announcements = db
-    .prepare('SELECT * FROM announcements ORDER BY pinned DESC, date DESC, created_at DESC')
-    .all()
+  const announcements = (await db.all('SELECT * FROM announcements ORDER BY pinned DESC, date DESC, created_at DESC'))
     .map((a) => {
       const safeLink = a.link_url ? sanitizeUrl(a.link_url) : '';
       return {
@@ -355,9 +343,7 @@ function buildBootstrapPayload(db, ctx) {
       };
     });
 
-  const links = db
-    .prepare('SELECT * FROM links ORDER BY created_at ASC')
-    .all()
+  const links = (await db.all('SELECT * FROM links ORDER BY created_at ASC'))
     .map((l) => ({
       id: l.id,
       title: l.title,
@@ -368,15 +354,11 @@ function buildBootstrapPayload(db, ctx) {
       updatedBy: l.updated_by || '',
     }));
 
-  const views = db
-    .prepare(
-      `SELECT v.item_type, v.item_id, v.user_id, v.first_viewed_at, v.last_viewed_at, v.view_count
+  const views = (await db.all(`SELECT v.item_type, v.item_id, v.user_id, v.first_viewed_at, v.last_viewed_at, v.view_count
        FROM item_views v
        JOIN users u ON u.id = v.user_id
        WHERE u.active = 1 AND u.role != 'dept_head' AND v.item_type != 'link'
-       ORDER BY v.last_viewed_at DESC`
-    )
-    .all()
+       ORDER BY v.last_viewed_at DESC`))
     .filter((v) => v.item_type !== 'task' || visibleTaskIds.has(v.item_id))
     .map((v) => ({
       itemType: v.item_type,
@@ -401,9 +383,7 @@ function buildBootstrapPayload(db, ctx) {
   };
 
   if (isWebAdmin(ctx.user)) {
-    payload.allUsers = db
-      .prepare('SELECT * FROM users ORDER BY active DESC, group_name ASC, team_name ASC, role ASC, display_name ASC')
-      .all()
+    payload.allUsers = (await db.all('SELECT * FROM users ORDER BY active DESC, group_name ASC, team_name ASC, role ASC, display_name ASC'))
       .map(sanitizeUserPublic);
   }
   return payload;
@@ -415,7 +395,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const method = req.method.toUpperCase();
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: 'server', version: '2.3.2' });
+    return sendJson(res, 200, { ok: true, mode: 'server', version: '2.4.0', dbEngine: db.dialect || 'sqlite' });
   }
 
   // Login (no prior session required)
@@ -429,7 +409,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
       throw new HttpError(429, '登入失敗次數過多，請於 15 分鐘後再試');
     }
 
-    const row = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+    const row = (await db.get('SELECT * FROM users WHERE LOWER(username) = LOWER(?)', [username]));
     if (!row || !row.active || !verifyPassword(password, row.password_hash)) {
       rateLimiter.recordFailure(rlKey);
       throw new HttpError(401, '帳號或密碼錯誤，或帳號已停用');
@@ -438,31 +418,29 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     rateLimiter.reset(rlKey);
 
     // Prune expired sessions opportunistically
-    db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
+    (await db.run('DELETE FROM sessions WHERE expires_at <= ?', [Date.now()]));
 
     const { rawToken, tokenHash, csrfToken } = generateSessionTokens();
     const maxAgeSec = sessionDays * 86400;
     const expiresAt = Date.now() + maxAgeSec * 1000;
-    db.prepare(
-      'INSERT INTO sessions (id, token_hash, user_id, csrf_token, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run(newId('ses'), tokenHash, row.id, csrfToken, expiresAt, Date.now());
+    (await db.run('INSERT INTO sessions (id, token_hash, user_id, csrf_token, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)', [newId('ses'), tokenHash, row.id, csrfToken, expiresAt, Date.now()]));
 
     const ctx = { csrfToken, user: sanitizeUserPublic(row) };
     return sendJson(
       res,
       200,
-      buildBootstrapPayload(db, ctx),
+      await buildBootstrapPayload(db, ctx),
       { 'Set-Cookie': buildSessionCookie(rawToken, maxAgeSec, cookieSecure) }
     );
   }
 
   // All remaining endpoints read auth context
-  const ctx = getAuthContext(db, req);
+  const ctx = await getAuthContext(db, req);
 
   if (method === 'POST' && pathname === '/api/auth/logout') {
     if (ctx) {
       assertCsrf(req, ctx);
-      db.prepare('DELETE FROM sessions WHERE id = ?').run(ctx.sessionId);
+      (await db.run('DELETE FROM sessions WHERE id = ?', [ctx.sessionId]));
     }
     return sendJson(
       res,
@@ -473,13 +451,13 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   }
 
   if (method === 'GET' && pathname === '/api/auth/session') {
-    if (!ctx) return sendJson(res, 200, { authenticated: false, settings: getPortalSettings(db) });
-    return sendJson(res, 200, { authenticated: true, bootstrap: buildBootstrapPayload(db, ctx) });
+    if (!ctx) return sendJson(res, 200, { authenticated: false, settings: await getPortalSettings(db) });
+    return sendJson(res, 200, { authenticated: true, bootstrap: await buildBootstrapPayload(db, ctx) });
   }
 
   if (method === 'GET' && pathname === '/api/bootstrap') {
     assertAuthenticated(ctx);
-    return sendJson(res, 200, buildBootstrapPayload(db, ctx));
+    return sendJson(res, 200, await buildBootstrapPayload(db, ctx));
   }
 
   // All state-changing routes below require authentication + CSRF
@@ -493,13 +471,11 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const notifyPopup = body.notifyPopup ? 1 : 0;
     const notifyDesktop = body.notifyDesktop ? 1 : 0;
     const remindDays = Math.min(14, Math.max(1, Number.parseInt(body.remindDays, 10) || 3));
-    db.prepare('UPDATE users SET notify_popup = ?, notify_desktop = ?, remind_days = ? WHERE id = ?').run(
-      notifyPopup,
+    (await db.run('UPDATE users SET notify_popup = ?, notify_desktop = ?, remind_days = ? WHERE id = ?', [notifyPopup,
       notifyDesktop,
       remindDays,
-      ctx.user.id
-    );
-    const updated = sanitizeUserPublic(db.prepare('SELECT * FROM users WHERE id = ?').get(ctx.user.id));
+      ctx.user.id]));
+    const updated = sanitizeUserPublic((await db.get('SELECT * FROM users WHERE id = ?', [ctx.user.id])));
     return sendJson(res, 200, { ok: true, user: updated });
   }
 
@@ -510,23 +486,23 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const pwdErr = validatePasswordStrength(newPassword);
     if (pwdErr) throw new HttpError(400, pwdErr);
 
-    const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(ctx.user.id);
+    const row = (await db.get('SELECT password_hash FROM users WHERE id = ?', [ctx.user.id]));
     if (!row || !verifyPassword(currentPassword, row.password_hash)) {
       throw new HttpError(400, '目前密碼不正確');
     }
-    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), ctx.user.id);
+    (await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [hashPassword(newPassword), ctx.user.id]));
     // Invalidate other sessions for safety
-    db.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').run(ctx.user.id, ctx.sessionId);
+    (await db.run('DELETE FROM sessions WHERE user_id = ? AND id != ?', [ctx.user.id, ctx.sessionId]));
     return sendJson(res, 200, { ok: true });
   }
 
   if (method === 'POST' && pathname === '/api/notifications/read') {
     const body = await readJsonBody(req);
     if (body.all) {
-      db.prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ?').run(ctx.user.id);
+      (await db.run('UPDATE notifications SET is_read = 1 WHERE user_id = ?', [ctx.user.id]));
     } else {
       const nid = strField(body.notificationId, { label: '通知 ID', required: true, max: 64 });
-      db.prepare('UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?').run(nid, ctx.user.id);
+      (await db.run('UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?', [nid, ctx.user.id]));
     }
     return sendJson(res, 200, { ok: true });
   }
@@ -547,25 +523,21 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
 
     const exists =
       itemType === 'task'
-        ? db.prepare('SELECT * FROM tasks WHERE id = ?').get(itemId)
-        : db.prepare('SELECT id FROM announcements WHERE id = ?').get(itemId);
+        ? (await db.get('SELECT * FROM tasks WHERE id = ?', [itemId]))
+        : (await db.get('SELECT id FROM announcements WHERE id = ?', [itemId]));
     if (!exists) throw new HttpError(404, '找不到對應的清單項目');
     if (itemType === 'task' && !canUserViewTask(ctx.user, exists)) {
       throw new HttpError(403, '權限不足：無法檢視非所屬層級或組別的作業');
     }
 
     const now = nowIsoMinute();
-    db.prepare(
-      `INSERT INTO item_views (item_type, item_id, user_id, first_viewed_at, last_viewed_at, view_count)
+    (await db.run(`INSERT INTO item_views (item_type, item_id, user_id, first_viewed_at, last_viewed_at, view_count)
        VALUES (?, ?, ?, ?, ?, 1)
        ON CONFLICT(item_type, item_id, user_id) DO UPDATE SET
          last_viewed_at = excluded.last_viewed_at,
-         view_count = item_views.view_count + 1`
-    ).run(itemType, itemId, ctx.user.id, now, now);
+         view_count = item_views.view_count + 1`, [itemType, itemId, ctx.user.id, now, now]));
 
-    const row = db
-      .prepare('SELECT * FROM item_views WHERE item_type = ? AND item_id = ? AND user_id = ?')
-      .get(itemType, itemId, ctx.user.id);
+    const row = (await db.get('SELECT * FROM item_views WHERE item_type = ? AND item_id = ? AND user_id = ?', [itemType, itemId, ctx.user.id]));
 
     return sendJson(res, 200, {
       ok: true,
@@ -584,7 +556,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const submitMatch = /^\/api\/tasks\/([^/]+)\/submit$/.exec(pathname);
   if (method === 'POST' && submitMatch) {
     const taskId = decodeParam(submitMatch[1]);
-    const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
+    const task = (await db.get('SELECT * FROM tasks WHERE id = ?', [taskId]));
     if (!task) throw new HttpError(404, '找不到該作業項目');
     if (!isUserInTaskScope(ctx.user, task)) {
       throw new HttpError(403, '此作業不屬於你的所屬組別或受派對象');
@@ -594,8 +566,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const note = strField(body.note, { label: '繳交備註', required: false, max: 500 });
     const now = nowIsoMinute();
 
-    db.prepare(
-      `INSERT INTO submissions (task_id, user_id, status, note, reject_reason, submitted_at, reviewed_by, reviewed_at)
+    (await db.run(`INSERT INTO submissions (task_id, user_id, status, note, reject_reason, submitted_at, reviewed_by, reviewed_at)
        VALUES (?, ?, 'confirmed', ?, '', ?, NULL, ?)
        ON CONFLICT(task_id, user_id) DO UPDATE SET
          status = 'confirmed',
@@ -603,24 +574,19 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
          reject_reason = '',
          submitted_at = excluded.submitted_at,
          reviewed_by = NULL,
-         reviewed_at = excluded.reviewed_at`
-    ).run(taskId, ctx.user.id, note, now, now);
+         reviewed_at = excluded.reviewed_at`, [taskId, ctx.user.id, note, now, now]));
 
     if (ctx.user.role !== 'dept_head') {
-      db.prepare(
-        `INSERT INTO item_views (item_type, item_id, user_id, first_viewed_at, last_viewed_at, view_count)
+      (await db.run(`INSERT INTO item_views (item_type, item_id, user_id, first_viewed_at, last_viewed_at, view_count)
          VALUES ('task', ?, ?, ?, ?, 1)
          ON CONFLICT(item_type, item_id, user_id) DO UPDATE SET
-           last_viewed_at = excluded.last_viewed_at`
-      ).run(taskId, ctx.user.id, now, now);
+           last_viewed_at = excluded.last_viewed_at`, [taskId, ctx.user.id, now, now]));
     }
 
     // 個人通知自動消除：一旦回報完成，自動移除自己對此作業的新作業／催繳／退回／提醒通知
-    db.prepare(
-      "DELETE FROM notifications WHERE user_id = ? AND task_id = ? AND type IN ('new_task', 'chase', 'rejected', 'reminder')"
-    ).run(ctx.user.id, taskId);
+    (await db.run("DELETE FROM notifications WHERE user_id = ? AND task_id = ? AND type IN ('new_task', 'chase', 'rejected', 'reminder')", [ctx.user.id, taskId]));
 
-    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+    return sendJson(res, 200, { ok: true, bootstrap: await buildBootstrapPayload(db, ctx) });
   }
 
   // Manager review of a user's submission
@@ -628,7 +594,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   if (method === 'POST' && reviewMatch) {
     assertManager(ctx);
     const taskId = decodeParam(reviewMatch[1]);
-    const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
+    const task = (await db.get('SELECT * FROM tasks WHERE id = ?', [taskId]));
     if (!task) throw new HttpError(404, '找不到該作業項目');
     if (!canUserViewTask(ctx.user, task)) {
       throw new HttpError(403, '權限不足：無法審核非所屬層級或組別的作業');
@@ -638,7 +604,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const targetUserId = strField(body.userId, { label: '成員 ID', required: true, max: 64 });
     const action = strField(body.action, { label: '審核動作', required: true, max: 20 });
     const rejectReason = strField(body.rejectReason, { label: '退回原因', required: false, max: 300 });
-    const targetUser = db.prepare('SELECT * FROM users WHERE id = ?').get(targetUserId);
+    const targetUser = (await db.get('SELECT * FROM users WHERE id = ?', [targetUserId]));
     if (!targetUser) throw new HttpError(404, '找不到該成員');
     const pubTarget = sanitizeUserPublic(targetUser);
 
@@ -654,63 +620,54 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     }
 
     const now = nowIsoMinute();
-    const insNotif = db.prepare(
-      'INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)'
-    );
+    const insNotifSql =
+      'INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)';
 
     if (action === 'confirm') {
-      db.prepare(
-        `INSERT INTO submissions (task_id, user_id, status, note, reject_reason, submitted_at, reviewed_by, reviewed_at)
+      await db.run(`INSERT INTO submissions (task_id, user_id, status, note, reject_reason, submitted_at, reviewed_by, reviewed_at)
          VALUES (?, ?, 'confirmed', '', '', ?, ?, ?)
          ON CONFLICT(task_id, user_id) DO UPDATE SET
            status = 'confirmed',
            reject_reason = '',
            reviewed_by = excluded.reviewed_by,
-           reviewed_at = excluded.reviewed_at`
-      ).run(taskId, targetUserId, now, ctx.user.id, now);
+           reviewed_at = excluded.reviewed_at`, [taskId, targetUserId, now, ctx.user.id, now]);
       // 核准完成時自動消除該同仁對此作業的未完成提醒通知
-      db.prepare(
-        "DELETE FROM notifications WHERE user_id = ? AND task_id = ? AND type IN ('new_task', 'chase', 'rejected', 'reminder')"
-      ).run(targetUserId, taskId);
+      await db.run("DELETE FROM notifications WHERE user_id = ? AND task_id = ? AND type IN ('new_task', 'chase', 'rejected', 'reminder')", [targetUserId, taskId]);
       if (targetUserId !== ctx.user.id) {
-        insNotif.run(newId('n'), targetUserId, 'confirmed', `作業已核准：${task.title}`, `${ctx.user.displayName} 已確認你的作業繳交。`, taskId, now);
+        await db.run(insNotifSql, [newId('n'), targetUserId, 'confirmed', `作業已核准：${task.title}`, `${ctx.user.displayName} 已確認你的作業繳交。`, taskId, now]);
       }
     } else if (action === 'reject') {
-      db.prepare(
-        `INSERT INTO submissions (task_id, user_id, status, note, reject_reason, submitted_at, reviewed_by, reviewed_at)
+      await db.run(`INSERT INTO submissions (task_id, user_id, status, note, reject_reason, submitted_at, reviewed_by, reviewed_at)
          VALUES (?, ?, 'rejected', '', ?, ?, ?, ?)
          ON CONFLICT(task_id, user_id) DO UPDATE SET
            status = 'rejected',
            reject_reason = excluded.reject_reason,
            reviewed_by = excluded.reviewed_by,
-           reviewed_at = excluded.reviewed_at`
-      ).run(taskId, targetUserId, rejectReason || '請重新確認並補交', now, ctx.user.id, now);
-      insNotif.run(
+           reviewed_at = excluded.reviewed_at`, [taskId, targetUserId, rejectReason || '請重新確認並補交', now, ctx.user.id, now]);
+      await db.run(insNotifSql, [
         newId('n'),
         targetUserId,
         'rejected',
         `作業退回重交：${task.title}`,
         `${ctx.user.displayName} 已退回此項作業${rejectReason ? `，原因：${rejectReason}` : ''}，請補交後重新回報。`,
         taskId,
-        now
-      );
+        now,
+      ]);
     } else if (action === 'reset') {
-      db.prepare('DELETE FROM submissions WHERE task_id = ? AND user_id = ?').run(taskId, targetUserId);
+      await db.run('DELETE FROM submissions WHERE task_id = ? AND user_id = ?', [taskId, targetUserId]);
     } else {
       throw new HttpError(400, '不支援的審核動作');
     }
 
     // 審核完畢後自動消除主管／管理員針對此筆回報的待審核通知（避免已審核完的通知一直留在鈴鐺裡）
-    db.prepare(
-      `DELETE FROM notifications
+    await db.run(`DELETE FROM notifications
        WHERE task_id = ? AND type = 'review'
          AND (
            body LIKE ?
            OR NOT EXISTS (SELECT 1 FROM submissions WHERE task_id = ? AND status = 'pending')
-         )`
-    ).run(taskId, `%${pubTarget.displayName}%`, taskId);
+         )`, [taskId, `%${pubTarget.displayName}%`, taskId]);
 
-    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+    return sendJson(res, 200, { ok: true, bootstrap: await buildBootstrapPayload(db, ctx) });
   }
 
   // Send chase notifications strictly to unconfirmed subordinates under the current manager
@@ -718,7 +675,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   if (method === 'POST' && chaseMatch) {
     assertManager(ctx);
     const taskId = decodeParam(chaseMatch[1]);
-    const task = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
+    const task = (await db.get('SELECT * FROM tasks WHERE id = ?', [taskId]));
     if (!task) throw new HttpError(404, '找不到該作業項目');
     if (!canUserViewTask(ctx.user, task)) {
       throw new HttpError(403, '權限不足：無法催繳非所屬層級或組別的作業');
@@ -727,38 +684,33 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const body = await readJsonBody(req);
     const customNote = strField(body.message, { label: '催繳說明', required: false, max: 300 });
 
-    const unconfirmedRows = db
-      .prepare(
-        `SELECT u.* FROM users u
+    const unconfirmedRows = (await db.all(`SELECT u.* FROM users u
          WHERE u.active = 1
            AND NOT EXISTS (
              SELECT 1 FROM submissions s
              WHERE s.task_id = ? AND s.user_id = u.id AND s.status = 'confirmed'
-           )`
-      )
-      .all(taskId)
+           )`, [taskId]))
       .map(sanitizeUserPublic);
 
     // 嚴格限定只能催繳「在此作業適用範圍內」且「屬於自己直屬底下的人」（絕不催繳自己、同級或上級）
     const candidates = unconfirmedRows.filter((u) => isUserInTaskScope(u, task) && isSubordinateOf(ctx.user, u));
 
     const now = nowIsoMinute();
-    const insNotif = db.prepare(
-      'INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)'
-    );
+    const insNotifSql =
+      'INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)';
     for (const c of candidates) {
-      insNotif.run(
+      await db.run(insNotifSql, [
         newId('n'),
         c.id,
         'chase',
         `催繳提醒：${task.title}`,
         customNote || `${ctx.user.displayName} 提醒你盡速完成「${task.title}」（截止：${task.due_date || '請見公告'}）並於系統回報。`,
         taskId,
-        now
-      );
+        now,
+      ]);
     }
 
-    return sendJson(res, 200, { ok: true, notifiedCount: candidates.length, bootstrap: buildBootstrapPayload(db, ctx) });
+    return sendJson(res, 200, { ok: true, notifiedCount: candidates.length, bootstrap: await buildBootstrapPayload(db, ctx) });
   }
 
   // Tasks CRUD (manager+)
@@ -799,39 +751,34 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
 
     const id = newId('t');
     const now = nowIsoMinute();
-    db.prepare(
-      `INSERT INTO tasks (id, title, description, task_type, cycle, tracker_level, target_group, target_team, due_date, link_url, track_missing, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(id, title, desc, taskType, cycle, trackerLevel, targetGroup, targetTeam, dueDate, linkUrl, trackMissing, ctx.user.id, now);
+    await db.run(`INSERT INTO tasks (id, title, description, task_type, cycle, tracker_level, target_group, target_team, due_date, link_url, track_missing, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [id, title, desc, taskType, cycle, trackerLevel, targetGroup, targetTeam, dueDate, linkUrl, trackMissing, ctx.user.id, now]);
 
     // Notify applicable members of new task (dept_head is excluded)
-    const members = db
-      .prepare("SELECT id FROM users WHERE active = 1 AND role != 'dept_head' AND (? = 'all' OR group_name = ?) AND (? = 'all' OR team_name = ?)")
-      .all(targetGroup, targetGroup, targetTeam, targetTeam);
-    const insNotif = db.prepare(
-      'INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)'
-    );
+    const members = await db.all("SELECT id FROM users WHERE active = 1 AND role != 'dept_head' AND (? = 'all' OR group_name = ?) AND (? = 'all' OR team_name = ?)", [targetGroup, targetGroup, targetTeam, targetTeam]);
+    const insNotifSql =
+      'INSERT INTO notifications (id, user_id, type, title, body, task_id, is_read, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)';
     for (const m of members) {
       if (m.id === ctx.user.id) continue;
-      insNotif.run(
+      await db.run(insNotifSql, [
         newId('n'),
         m.id,
         'new_task',
         `新作業指派：${title}`,
         `截止時間：${dueDate || '未定'}。${desc || '請至「我的作業追蹤」檢視並回報。'}`,
         id,
-        now
-      );
+        now,
+      ]);
     }
 
-    return sendJson(res, 201, { ok: true, id, bootstrap: buildBootstrapPayload(db, ctx) });
+    return sendJson(res, 201, { ok: true, id, bootstrap: await buildBootstrapPayload(db, ctx) });
   }
 
   const taskIdMatch = /^\/api\/tasks\/([^/]+)$/.exec(pathname);
   if (method === 'PATCH' && taskIdMatch) {
     assertAdmin(ctx);
     const taskId = decodeParam(taskIdMatch[1]);
-    const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
+    const existing = (await db.get('SELECT * FROM tasks WHERE id = ?', [taskId]));
     if (!existing) throw new HttpError(404, '找不到該作業項目');
 
     const body = await readJsonBody(req);
@@ -862,26 +809,24 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const trackMissing = body.trackMissing !== undefined ? (body.trackMissing ? 1 : 0) : existing.track_missing;
     const now = nowIsoMinute();
 
-    db.prepare(
-      `UPDATE tasks
+    (await db.run(`UPDATE tasks
        SET title = ?, description = ?, task_type = ?, cycle = ?, tracker_level = ?, target_group = ?, target_team = ?, due_date = ?, link_url = ?, track_missing = ?, updated_at = ?, updated_by = ?
-       WHERE id = ?`
-    ).run(title, desc, taskType, cycle, trackerLevel, targetGroup, targetTeam, dueDate, linkUrl, trackMissing, now, ctx.user.displayName, taskId);
+       WHERE id = ?`, [title, desc, taskType, cycle, trackerLevel, targetGroup, targetTeam, dueDate, linkUrl, trackMissing, now, ctx.user.displayName, taskId]));
 
-    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+    return sendJson(res, 200, { ok: true, bootstrap: await buildBootstrapPayload(db, ctx) });
   }
 
   if (method === 'DELETE' && taskIdMatch) {
     assertManager(ctx);
     const taskId = decodeParam(taskIdMatch[1]);
-    const existing = db.prepare('SELECT * FROM tasks WHERE id = ?').get(taskId);
+    const existing = (await db.get('SELECT * FROM tasks WHERE id = ?', [taskId]));
     if (!existing) throw new HttpError(404, '找不到該作業項目');
     if (!isWebAdmin(ctx.user) && existing.created_by !== ctx.user.id) {
       throw new HttpError(403, '權限不足：僅網頁管理員或建立該作業的主管可刪除');
     }
-    db.prepare('DELETE FROM tasks WHERE id = ?').run(taskId);
-    db.prepare("DELETE FROM item_views WHERE item_type = 'task' AND item_id = ?").run(taskId);
-    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+    (await db.run('DELETE FROM tasks WHERE id = ?', [taskId]));
+    (await db.run("DELETE FROM item_views WHERE item_type = 'task' AND item_id = ?", [taskId]));
+    return sendJson(res, 200, { ok: true, bootstrap: await buildBootstrapPayload(db, ctx) });
   }
 
   // Announcements CRUD
@@ -904,17 +849,15 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const date = strField(body.date, { label: '日期', required: false, max: 20 }) || todayDateStr();
     const author = strField(body.author, { label: '發布者', required: false, max: 60 }) || ctx.user.displayName;
 
-    db.prepare(
-      'INSERT INTO announcements (id, title, content, category, pinned, link_url, author, date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(newId('a'), title, content, category, pinned, linkUrl, author, date, nowIsoMinute());
-    return sendJson(res, 201, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+    (await db.run('INSERT INTO announcements (id, title, content, category, pinned, link_url, author, date, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [newId('a'), title, content, category, pinned, linkUrl, author, date, nowIsoMinute()]));
+    return sendJson(res, 201, { ok: true, bootstrap: await buildBootstrapPayload(db, ctx) });
   }
 
   const noticeIdMatch = /^\/api\/announcements\/([^/]+)$/.exec(pathname);
   if (method === 'PATCH' && noticeIdMatch) {
     assertAdmin(ctx);
     const nid = decodeParam(noticeIdMatch[1]);
-    const existing = db.prepare('SELECT * FROM announcements WHERE id = ?').get(nid);
+    const existing = (await db.get('SELECT * FROM announcements WHERE id = ?', [nid]));
     if (!existing) throw new HttpError(404, '找不到該公告項目');
 
     const body = await readJsonBody(req);
@@ -937,23 +880,21 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     }
     const now = nowIsoMinute();
 
-    db.prepare(
-      `UPDATE announcements
+    (await db.run(`UPDATE announcements
        SET title = ?, content = ?, category = ?, pinned = ?, link_url = ?, updated_at = ?, updated_by = ?
-       WHERE id = ?`
-    ).run(title, content, category, pinned, linkUrl, now, ctx.user.displayName, nid);
+       WHERE id = ?`, [title, content, category, pinned, linkUrl, now, ctx.user.displayName, nid]));
 
-    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+    return sendJson(res, 200, { ok: true, bootstrap: await buildBootstrapPayload(db, ctx) });
   }
 
   if (method === 'DELETE' && noticeIdMatch) {
     assertAdmin(ctx);
     const nid = decodeParam(noticeIdMatch[1]);
-    const existing = db.prepare('SELECT id FROM announcements WHERE id = ?').get(nid);
+    const existing = (await db.get('SELECT id FROM announcements WHERE id = ?', [nid]));
     if (!existing) throw new HttpError(404, '找不到該公告項目');
-    db.prepare('DELETE FROM announcements WHERE id = ?').run(nid);
-    db.prepare("DELETE FROM item_views WHERE item_type = 'announcement' AND item_id = ?").run(nid);
-    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+    (await db.run('DELETE FROM announcements WHERE id = ?', [nid]));
+    (await db.run("DELETE FROM item_views WHERE item_type = 'announcement' AND item_id = ?", [nid]));
+    return sendJson(res, 200, { ok: true, bootstrap: await buildBootstrapPayload(db, ctx) });
   }
 
   // Links CRUD
@@ -968,22 +909,20 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
       throw new HttpError(400, '網址格式不安全或不受支援（僅允許 https://、http://、mailto:、file://、相對路徑或 #）');
     }
 
-    db.prepare('INSERT INTO links (id, title, subtitle, type, url, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
-      newId('l'),
+    (await db.run('INSERT INTO links (id, title, subtitle, type, url, created_at) VALUES (?, ?, ?, ?, ?, ?)', [newId('l'),
       title,
       subtitle,
       type,
       validUrl,
-      nowIsoMinute()
-    );
-    return sendJson(res, 201, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+      nowIsoMinute()]));
+    return sendJson(res, 201, { ok: true, bootstrap: await buildBootstrapPayload(db, ctx) });
   }
 
   const linkIdMatch = /^\/api\/links\/([^/]+)$/.exec(pathname);
   if (method === 'PATCH' && linkIdMatch) {
     assertAdmin(ctx);
     const lid = decodeParam(linkIdMatch[1]);
-    const existing = db.prepare('SELECT * FROM links WHERE id = ?').get(lid);
+    const existing = (await db.get('SELECT * FROM links WHERE id = ?', [lid]));
     if (!existing) throw new HttpError(404, '找不到該連結項目');
 
     const body = await readJsonBody(req);
@@ -997,23 +936,21 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     }
     const now = nowIsoMinute();
 
-    db.prepare(
-      `UPDATE links
+    (await db.run(`UPDATE links
        SET title = ?, subtitle = ?, type = ?, url = ?, updated_at = ?, updated_by = ?
-       WHERE id = ?`
-    ).run(title, subtitle, type, validUrl, now, ctx.user.displayName, lid);
+       WHERE id = ?`, [title, subtitle, type, validUrl, now, ctx.user.displayName, lid]));
 
-    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+    return sendJson(res, 200, { ok: true, bootstrap: await buildBootstrapPayload(db, ctx) });
   }
 
   if (method === 'DELETE' && linkIdMatch) {
     assertAdmin(ctx);
     const lid = decodeParam(linkIdMatch[1]);
-    const existing = db.prepare('SELECT id FROM links WHERE id = ?').get(lid);
+    const existing = (await db.get('SELECT id FROM links WHERE id = ?', [lid]));
     if (!existing) throw new HttpError(404, '找不到該連結項目');
-    db.prepare('DELETE FROM links WHERE id = ?').run(lid);
-    db.prepare("DELETE FROM item_views WHERE item_type = 'link' AND item_id = ?").run(lid);
-    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+    (await db.run('DELETE FROM links WHERE id = ?', [lid]));
+    (await db.run("DELETE FROM item_views WHERE item_type = 'link' AND item_id = ?", [lid]));
+    return sendJson(res, 200, { ok: true, bootstrap: await buildBootstrapPayload(db, ctx) });
   }
 
   // Admin: User management
@@ -1038,22 +975,20 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     const pwdErr = validatePasswordStrength(password);
     if (pwdErr) throw new HttpError(400, pwdErr);
 
-    const dup = db.prepare('SELECT id FROM users WHERE username = ?').get(username);
+    const dup = (await db.get('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', [username]));
     if (dup) throw new HttpError(409, '此登入帳號已存在');
 
-    db.prepare(
-      `INSERT INTO users (id, username, display_name, group_name, team_name, email, role, permission_level, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 3, ?)`
-    ).run(newId('u'), username, displayName, groupName, teamName, email, role, permissionLevel, hashPassword(password), nowIsoMinute());
+    (await db.run(`INSERT INTO users (id, username, display_name, group_name, team_name, email, role, permission_level, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 3, ?)`, [newId('u'), username, displayName, groupName, teamName, email, role, permissionLevel, hashPassword(password), nowIsoMinute()]));
 
-    return sendJson(res, 201, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+    return sendJson(res, 201, { ok: true, bootstrap: await buildBootstrapPayload(db, ctx) });
   }
 
   const userPatchMatch = /^\/api\/users\/([^/]+)$/.exec(pathname);
   if (method === 'PATCH' && userPatchMatch) {
     assertAdmin(ctx);
     const uid = decodeParam(userPatchMatch[1]);
-    const target = db.prepare('SELECT * FROM users WHERE id = ?').get(uid);
+    const target = (await db.get('SELECT * FROM users WHERE id = ?', [uid]));
     if (!target) throw new HttpError(404, '找不到該帳號');
 
     const body = await readJsonBody(req);
@@ -1071,9 +1006,9 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
 
     // 防止鎖死：系統至少須保留 1 位啟用中的最高權限成員（權限 4）
     if (currentTargetPerm >= 4 && (nextPerm < 4 || nextActive === 0)) {
-      const otherSupers = db
-        .prepare('SELECT COUNT(*) AS cnt FROM users WHERE permission_level >= 4 AND active = 1 AND id != ?')
-        .get(uid).cnt;
+      const otherSupers = Number(
+        (await db.get('SELECT COUNT(*) AS cnt FROM users WHERE permission_level >= 4 AND active = 1 AND id != ?', [uid]))?.cnt || 0
+      );
       if (otherSupers < 1) {
         throw new HttpError(400, '系統至少須保留 1 位啟用中的最高權限成員（權限 4）');
       }
@@ -1088,30 +1023,30 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
       if (pwdErr) throw new HttpError(400, pwdErr);
     }
 
-    db.prepare('UPDATE users SET display_name = ?, group_name = ?, team_name = ?, role = ?, permission_level = ?, active = ? WHERE id = ?').run(
+    await db.run('UPDATE users SET display_name = ?, group_name = ?, team_name = ?, role = ?, permission_level = ?, active = ? WHERE id = ?', [
       displayName,
       groupName,
       teamName,
       nextRole,
       nextPerm,
       nextActive,
-      uid
-    );
+      uid,
+    ]);
 
     if (body.resetPassword) {
-      db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(body.resetPassword), uid);
-      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(uid);
+      await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [hashPassword(body.resetPassword), uid]);
+      await db.run('DELETE FROM sessions WHERE user_id = ?', [uid]);
     }
 
     if (nextActive === 0) {
-      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(uid);
+      await db.run('DELETE FROM sessions WHERE user_id = ?', [uid]);
     }
 
     const effectiveCtx =
       uid === ctx.user.id
-        ? { ...ctx, user: sanitizeUserPublic(db.prepare('SELECT * FROM users WHERE id = ?').get(uid)) }
+        ? { ...ctx, user: sanitizeUserPublic(await db.get('SELECT * FROM users WHERE id = ?', [uid])) }
         : ctx;
-    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, effectiveCtx) });
+    return sendJson(res, 200, { ok: true, bootstrap: await buildBootstrapPayload(db, effectiveCtx) });
   }
 
   // Admin: Batch import users (from Excel .xlsx / CSV)
@@ -1134,17 +1069,13 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     let skipped = 0;
     const errors = [];
 
-    const findByUsername = db.prepare('SELECT * FROM users WHERE username = ?');
-    const insertStmt = db.prepare(
-      `INSERT INTO users (id, username, display_name, group_name, team_name, email, role, permission_level, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 3, ?)`
-    );
-    const updateStmt = db.prepare(
-      'UPDATE users SET display_name = ?, group_name = ?, team_name = ?, email = ?, role = ?, permission_level = ? WHERE id = ?'
-    );
+    const findSql = 'SELECT * FROM users WHERE LOWER(username) = LOWER(?)';
+    const insertSql = `INSERT INTO users (id, username, display_name, group_name, team_name, email, role, permission_level, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, 3, ?)`;
+    const updateSql =
+      'UPDATE users SET display_name = ?, group_name = ?, team_name = ?, email = ?, role = ?, permission_level = ? WHERE id = ?';
 
-    db.exec('BEGIN;');
-    try {
+    await db.transaction(async (tx) => {
       for (let i = 0; i < rows.length; i++) {
         const raw = rows[i] || {};
         const rowNum = i + 2;
@@ -1169,7 +1100,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
         const teamName = role === 'dept_head' || role === 'group_leader' ? '' : String(raw.teamName ?? '').trim().slice(0, 40);
         const email = String(raw.email ?? '').trim().slice(0, 120);
 
-        const existing = findByUsername.get(username);
+        const existing = await tx.get(findSql, [username]);
         if (existing) {
           if (duplicateMode === 'skip') {
             skipped += 1;
@@ -1181,9 +1112,9 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
             continue;
           }
           if (curPerm >= 4 && permissionLevel < 4) {
-            const otherSupers = db
-              .prepare('SELECT COUNT(*) AS cnt FROM users WHERE permission_level >= 4 AND active = 1 AND id != ?')
-              .get(existing.id).cnt;
+            const otherSupers = Number(
+              (await tx.get('SELECT COUNT(*) AS cnt FROM users WHERE permission_level >= 4 AND active = 1 AND id != ?', [existing.id]))?.cnt || 0
+            );
             if (otherSupers < 1) {
               errors.push(`第 ${rowNum} 列（${username}）：不可降級最後一位最高權限成員`);
               continue;
@@ -1198,9 +1129,9 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
             }
             nextPwdHash = hashPassword(String(raw.password));
           }
-          updateStmt.run(displayName, groupName, teamName, email || existing.email, role, permissionLevel, existing.id);
+          await tx.run(updateSql, [displayName, groupName, teamName, email || existing.email, role, permissionLevel, existing.id]);
           if (nextPwdHash) {
-            db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextPwdHash, existing.id);
+            await tx.run('UPDATE users SET password_hash = ? WHERE id = ?', [nextPwdHash, existing.id]);
           }
           updated += 1;
         } else {
@@ -1213,15 +1144,11 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
             }
             pwdHash = hashPassword(String(raw.password));
           }
-          insertStmt.run(newId('u'), username, displayName, groupName, teamName, email, role, permissionLevel, pwdHash, now);
+          await tx.run(insertSql, [newId('u'), username, displayName, groupName, teamName, email, role, permissionLevel, pwdHash, now]);
           created += 1;
         }
       }
-      db.exec('COMMIT;');
-    } catch (err) {
-      db.exec('ROLLBACK;');
-      throw err;
-    }
+    });
 
     return sendJson(res, 200, {
       ok: true,
@@ -1229,7 +1156,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
       updated,
       skipped,
       errors,
-      bootstrap: buildBootstrapPayload(db, ctx),
+      bootstrap: await buildBootstrapPayload(db, ctx),
     });
   }
 
@@ -1240,7 +1167,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
     if (uid === ctx.user.id) {
       throw new HttpError(400, '不可刪除目前登入中的自己');
     }
-    const target = db.prepare('SELECT * FROM users WHERE id = ?').get(uid);
+    const target = await db.get('SELECT * FROM users WHERE id = ?', [uid]);
     if (!target) throw new HttpError(404, '找不到該帳號');
 
     const currentTargetPerm = Number(target.permission_level ?? 1);
@@ -1248,35 +1175,31 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
       throw new HttpError(403, '權限不足：僅最高權限（權限 4）可刪除最高權限成員');
     }
     if (currentTargetPerm >= 4 && target.active) {
-      const otherSupers = db
-        .prepare('SELECT COUNT(*) AS cnt FROM users WHERE permission_level >= 4 AND active = 1 AND id != ?')
-        .get(uid).cnt;
+      const otherSupers = Number(
+        (await db.get('SELECT COUNT(*) AS cnt FROM users WHERE permission_level >= 4 AND active = 1 AND id != ?', [uid]))?.cnt || 0
+      );
       if (otherSupers < 1) {
         throw new HttpError(400, '系統至少須保留 1 位啟用中的最高權限成員（權限 4）');
       }
     }
 
-    db.prepare('DELETE FROM users WHERE id = ?').run(uid);
-    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+    await db.run('DELETE FROM users WHERE id = ?', [uid]);
+    return sendJson(res, 200, { ok: true, bootstrap: await buildBootstrapPayload(db, ctx) });
   }
 
   // Super Admin (Level 4): Portal settings & live customizable template text
   if (method === 'PATCH' && pathname === '/api/settings') {
     assertSuperAdmin(ctx);
     const body = await readJsonBody(req);
-    const upsert = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
+    const upsertSql =
+      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value';
     if (body.reset === true) {
-      db.exec('BEGIN;');
-      try {
+      await db.transaction(async (tx) => {
         for (const field of SITE_TEXT_SCHEMA) {
-          upsert.run(field.key, DEFAULT_SITE_TEXT[field.key]);
+          await tx.run(upsertSql, [field.key, DEFAULT_SITE_TEXT[field.key]]);
         }
-        db.exec('COMMIT;');
-      } catch (err) {
-        db.exec('ROLLBACK;');
-        throw err;
-      }
-      return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+      });
+      return sendJson(res, 200, { ok: true, bootstrap: await buildBootstrapPayload(db, ctx) });
     }
     // Validate ALL fields before writing anything (prevent partial updates)
     const pendingUpdates = [];
@@ -1290,17 +1213,12 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
         pendingUpdates.push([field.key, val]);
       }
     }
-    db.exec('BEGIN;');
-    try {
+    await db.transaction(async (tx) => {
       for (const [k, v] of pendingUpdates) {
-        upsert.run(k, v);
+        await tx.run(upsertSql, [k, v]);
       }
-      db.exec('COMMIT;');
-    } catch (err) {
-      db.exec('ROLLBACK;');
-      throw err;
-    }
-    return sendJson(res, 200, { ok: true, bootstrap: buildBootstrapPayload(db, ctx) });
+    });
+    return sendJson(res, 200, { ok: true, bootstrap: await buildBootstrapPayload(db, ctx) });
   }
 
   throw new HttpError(404, '找不到對應的 API 端點');

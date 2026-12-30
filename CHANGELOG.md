@@ -3,6 +3,12 @@
 All notable changes to `dt-portal-online` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) and [Semantic Versioning](https://semver.org/lang/zh-TW/).
 
+## [2.4.0] - 2026-12-30
+### Added
+- **支援 PostgreSQL（pgAdmin4 相容）＋ SQLite 雙引擎自動切換**：
+  - 新增 `server/db-adapter.mjs` 統一非同步資料庫介面，並於 `server/db.mjs` 完整支援 PostgreSQL 自動建表、索引、舊表補欄與初始 120 人名單寫入。
+  - `.env` 設定 `DATABASE_URL=postgres://...` 時自動連線至 PostgreSQL（可於 pgAdmin4 直接瀏覽管理所有資料表）；未設定時維持預設 SQLite 單檔資料庫，離線打包檔內含純 JS `pg` 驅動，純內網免連外網即可啟動。
+
 ## [2.3.2] - 2026-12-30
 ### Added
 - **新增「測試系統通知」按鈕（展示模式與伺服器模式皆可用）**：

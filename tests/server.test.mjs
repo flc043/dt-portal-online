@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { createAppServer, loadDotEnvFile } from '../server/index.mjs';
-import { initDatabase } from '../server/db.mjs';
+import { initDatabase, initDatabaseAdapter } from '../server/db.mjs';
+import { translateSqlToPostgres } from '../server/db-adapter.mjs';
 
 let server;
 let baseUrl;
@@ -45,7 +46,7 @@ async function loginAs(username, password) {
 
 describe('dt-portal-online server & security suite', () => {
   before(async () => {
-    const app = createAppServer({ dbPath: ':memory:', adminInitPassword: 'Admin@2026' });
+    const app = await createAppServer({ dbPath: ':memory:', adminInitPassword: 'Admin@2026' });
     server = app.server;
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const addr = server.address();
@@ -1308,5 +1309,55 @@ describe('dt-portal-online server & security suite', () => {
     vm.runInNewContext(fs.readFileSync(path.join(root, 'public/excel-import.js'), 'utf8'), excelSandbox);
     const xlsxBytes = excelSandbox.DTPortalExcel.buildTemplateXlsxBytes();
     assert(xlsxBytes.length > 500 && xlsxBytes[0] === 0x50 && xlsxBytes[1] === 0x4b, 'Excel template must be a valid PK ZIP .xlsx');
+  });
+
+  it('supports PostgreSQL dual-engine adapter, safe SQL placeholder translation, and transactional seeding', async () => {
+    // 1. SQL placeholder translation ignores '?' inside single-quoted literals
+    const translated = translateSqlToPostgres("SELECT * FROM users WHERE note = 'what?' AND username = ? AND active = ?");
+    assert.equal(translated, "SELECT * FROM users WHERE note = 'what?' AND username = $1 AND active = $2");
+
+    // 2. /api/health reports current dbEngine ('sqlite' in memory test) and version 2.4.0
+    const health = await req('/api/health');
+    assert.equal(health.res.status, 200);
+    assert.equal(health.json.dbEngine, 'sqlite');
+    assert.equal(health.json.version, '2.4.0');
+
+    // 3. Verify initDatabaseAdapter with a PostgreSQL Pool initializes schema & seeds 120 users in a transaction
+    const queries = [];
+    let released = false;
+    let ended = false;
+    const mockClient = {
+      async query(sql, params) {
+        queries.push({ sql: sql.trim(), params });
+        if (sql.includes('SELECT COUNT(*) AS cnt FROM users')) return { rows: [{ cnt: '0' }] };
+        return { rows: [] };
+      },
+      release() {
+        released = true;
+      },
+    };
+    const mockPool = {
+      async query(sql, params) {
+        return mockClient.query(sql, params);
+      },
+      async connect() {
+        return mockClient;
+      },
+      async end() {
+        ended = true;
+      },
+    };
+
+    const pgAdapter = await initDatabaseAdapter({ pgPool: mockPool, adminInitPassword: 'Admin@2026' });
+    assert.equal(pgAdapter.dialect, 'postgres');
+    assert(queries.some((q) => q.sql.includes('CREATE TABLE IF NOT EXISTS announcements') && q.sql.includes('link_url')));
+    assert(queries.some((q) => q.sql === 'BEGIN'));
+    assert(queries.some((q) => q.sql === 'COMMIT'));
+    const userInserts = queries.filter((q) => q.sql.startsWith('INSERT INTO users') && q.sql.includes('$10'));
+    assert.equal(userInserts.length, 120, 'PostgreSQL seed must insert all 120 tech dept users using $1..$10 placeholders');
+    assert.equal(released, true, 'PostgreSQL transaction client must be released');
+
+    await pgAdapter.close();
+    assert.equal(ended, true, 'PostgreSQL pool must close cleanly');
   });
 });
