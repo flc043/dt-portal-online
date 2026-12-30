@@ -12,12 +12,12 @@
   <meta name="referrer" content="no-referrer" />
   <title>技術部作業平台</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=2.3.0" />
-  <script src="./roster.js?v=2.3.0" defer></script>
-  <script src="./site-text.js?v=2.3.0" defer></script>
-  <script src="./api.js?v=2.3.0" defer></script>
-  <script src="./excel-import.js?v=2.3.0" defer></script>
-  <script src="./app.js?v=2.3.0" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=2.3.1" />
+  <script src="./roster.js?v=2.3.1" defer></script>
+  <script src="./site-text.js?v=2.3.1" defer></script>
+  <script src="./api.js?v=2.3.1" defer></script>
+  <script src="./excel-import.js?v=2.3.1" defer></script>
+  <script src="./app.js?v=2.3.1" defer></script>
 </head>
 <body>
   <div id="toastStack" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
@@ -115,7 +115,7 @@
             <span data-site-text="tabOrg">部門組織圖</span>
           </button>
           <button type="button" id="tabBtnManage" class="jp-nav-item" data-tab="manage" role="tab" aria-selected="false" hidden>
-            <span data-site-text="tabManage">審核與管理</span>
+            <span data-site-text="tabManage">內容管理</span>
             <span id="badgePendingReview" class="nav-count nav-count--warn" hidden>0</span>
           </button>
         </nav>
@@ -797,7 +797,7 @@
           <input type="radio" name="euPerm" value="2" />
           <span>
             <strong>2. 可以新增內容，不能管理網頁</strong>
-            <small>可新增作業、公告、連結與審核直屬人員，不可調整組織圖或他人權限。</small>
+            <small>可新增作業、公告、連結與催繳直屬人員，不可調整組織圖或他人權限。</small>
           </span>
         </label>
         <label class="perm-radio-card">

@@ -3,6 +3,14 @@
 All notable changes to `dt-portal-online` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) and [Semantic Versioning](https://semver.org/lang/zh-TW/).
 
+## [2.3.1] - 2026-12-30
+### Fixed
+- **修復 Excel 批次更新密碼驗證順序缺陷（`POST /api/users/import` 與離線展示模式）**：先驗證選填密碼強度再寫入成員資料，避免密碼格式不符時仍部分改寫成員姓名／群組。
+- **修復作業詳情內網共用路徑無法點擊開啟問題**：作業連結若為 `\\fileserver\...` 或 `Z:\...` 等非網頁路徑，改為點擊複製路徑至剪貼簿並提示。
+- **修復前端 `isSubordinateOf()` 漏掉部門長排除判斷**，與後端完全一致。
+- **修復 Excel 匯入預覽表未偵測「同檔案內重複帳號」問題**，以及登出時一併清除搜尋／匯入／組織圖暫存狀態。
+- **清理免審核後殘留文案**：將狀態徽章「已核准」統一為「已完成」，並更新側欄與權限說明文字。
+
 ## [2.3.0] - 2026-12-30
 ### Added
 - **組織圖支援永久刪除成員與 Excel（`.xlsx`）／CSV 批次匯入**：

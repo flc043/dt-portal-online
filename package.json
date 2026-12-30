@@ -1,6 +1,6 @@
 {
   "name": "dt-portal-online",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "description": "技術部線上作業追蹤與個人化通知系統（日系簡約版面、站內模糊搜尋、四層組織圖與四級網頁權限分離）",
   "type": "module",
   "private": true,

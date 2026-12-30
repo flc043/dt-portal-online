@@ -100,6 +100,7 @@
   function isSubordinateOf(manager, targetUser) {
     if (!manager || !targetUser) return false;
     if (targetUser.id === manager.id) return false;
+    if (targetUser.role === 'dept_head') return false;
     if (isWebAdmin(manager)) return !isWebAdmin(targetUser);
     if (manager.role === 'dept_head') return targetUser.role !== 'dept_head';
     if (manager.role === 'group_leader') {
@@ -135,7 +136,7 @@
   }
 
   function getDueStatus(task, sub) {
-    if (sub?.status === 'confirmed') return { key: 'confirmed', label: '已核准', badge: 'badge--matcha', dot: 'dot--matcha' };
+    if (sub?.status === 'confirmed') return { key: 'confirmed', label: '已完成', badge: 'badge--matcha', dot: 'dot--matcha' };
     if (sub?.status === 'pending') return { key: 'pending', label: '待審核', badge: 'badge--indigo', dot: 'dot--indigo' };
     if (sub?.status === 'rejected') return { key: 'rejected', label: '已退回', badge: 'badge--vermilion', dot: 'dot--vermilion' };
     if (!task.dueDate) return { key: 'todo', label: '待繳交', badge: 'badge--ochre', dot: 'dot--ochre' };
@@ -186,6 +187,10 @@
     state.textEditMode = false;
     state.siteTextDirty = false;
     state.reminderShownThisSession = false;
+    state.searchQuery = '';
+    state.searchResults = [];
+    state.taskOrgStatusTaskId = null;
+    state.importParsedRows = [];
     document.body.classList.remove('is-text-edit-mode');
     $('textEditBanner').hidden = true;
     document.querySelectorAll('dialog[open]').forEach((d) => d.close());
@@ -281,7 +286,7 @@
     roleBadge.className = `perm-pill ${superAdmin ? 'perm-pill--super' : webAdmin ? 'perm-pill--admin' : canManageContent ? 'perm-pill--editor' : ''}`;
 
     const modeTag = boot.mode === 'demo' ? '展示模式' : '';
-    $('footerMeta').textContent = `${settings.deptName || '技術部'} · v${settings.version || '2.3.0'}${modeTag ? ` · ${modeTag}` : ''}`;
+    $('footerMeta').textContent = `${settings.deptName || '技術部'} · v${settings.version || '2.3.1'}${modeTag ? ` · ${modeTag}` : ''}`;
 
     // 依 4 級權限顯示／隱藏入口：
     // - 權限 4（最高權限）：可編輯全站模板文字與設定權限 4
@@ -1075,7 +1080,11 @@
 
     if (task.linkUrl) {
       $('tdLinkBox').hidden = false;
-      $('tdLinkAnchor').href = task.linkUrl;
+      const anchor = $('tdLinkAnchor');
+      const isWebTaskLink = /^(https?:\/\/|mailto:)/i.test(task.linkUrl);
+      anchor.href = isWebTaskLink ? task.linkUrl : '#';
+      anchor.dataset.copyTaskPath = isWebTaskLink ? '' : task.linkUrl;
+      anchor.textContent = isWebTaskLink ? '開啟作業連結 ↗' : `複製作業路徑（${task.linkUrl}）`;
     } else {
       $('tdLinkBox').hidden = true;
     }
@@ -1119,9 +1128,9 @@
     } else {
       $('tdDoneStatusText').textContent =
         sub?.status === 'confirmed'
-          ? '此作業已核准完成。'
+          ? '此作業已完成繳交。'
           : sub?.status === 'pending'
-            ? '已送出回報，等待主管審核。'
+            ? '已送出回報。'
             : '您非此作業的受派繳交對象。';
     }
 
@@ -1287,25 +1296,27 @@
     let readyCount = 0;
     let skipCount = 0;
     let errorCount = 0;
+    const seenSet = new Set(existingSet);
 
     $('importPreviewBody').innerHTML = rows
       .slice(0, 120)
       .map((r) => {
         const issues = [...(r.issues || [])];
         if (r.permissionLevel >= 4 && !superAdmin) issues.push('僅權限 4 可匯入最高權限');
-        const exists = existingSet.has(r.username);
+        const exists = seenSet.has(r.username);
         let statusHtml = '';
         if (issues.length > 0) {
           errorCount += 1;
           statusHtml = `<span class="badge badge--danger">${esc(issues[0])}</span>`;
         } else if (exists && mode === 'skip') {
           skipCount += 1;
-          statusHtml = '<span class="badge badge--neutral">略過（已存在）</span>';
+          statusHtml = '<span class="badge badge--neutral">略過（重複帳號）</span>';
         } else if (exists && mode === 'update') {
           readyCount += 1;
           statusHtml = '<span class="badge badge--ochre">更新既有帳號</span>';
         } else {
           readyCount += 1;
+          seenSet.add(r.username);
           statusHtml = '<span class="badge badge--matcha">新增</span>';
         }
         return `
@@ -1327,10 +1338,13 @@
       for (let i = 120; i < rows.length; i++) {
         const r = rows[i];
         const hasErr = (r.issues && r.issues.length > 0) || (r.permissionLevel >= 4 && !superAdmin);
-        const exists = existingSet.has(r.username);
+        const exists = seenSet.has(r.username);
         if (hasErr) errorCount += 1;
         else if (exists && mode === 'skip') skipCount += 1;
-        else readyCount += 1;
+        else {
+          readyCount += 1;
+          seenSet.add(r.username);
+        }
       }
     }
 
@@ -1943,6 +1957,18 @@
     $('myTasksList').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-open-task]');
       if (btn) openTaskDetail(btn.dataset.openTask);
+    });
+
+    $('tdLinkAnchor').addEventListener('click', async (e) => {
+      const pathToCopy = e.currentTarget.dataset.copyTaskPath;
+      if (!pathToCopy) return;
+      e.preventDefault();
+      try {
+        await navigator.clipboard.writeText(pathToCopy);
+        toast('已複製作業路徑至剪貼簿');
+      } catch (_) {
+        toast(`作業路徑：${pathToCopy}`);
+      }
     });
 
     $('tdSubmitForm').addEventListener('submit', async (e) => {

@@ -87,7 +87,7 @@
     return {
       settings: {
         ...DEFAULT_SITE_TEXT,
-        version: '2.3.0',
+        version: '2.3.1',
       },
       users,
       tasks: [
@@ -273,7 +273,7 @@
       mode: 'demo',
       user: pubUser,
       csrfToken: 'demo',
-      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}), version: '2.3.0' },
+      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}), version: '2.3.1' },
       members: activeMembers,
       tasks,
       notifications: db.notifications.filter(
@@ -917,15 +917,18 @@
             continue;
           }
         }
+        const rawPwd = raw.password ? String(raw.password).trim() : '';
+        if (rawPwd && rawPwd.length < 8) {
+          errors.push(`第 ${rowNum} 列（${username}）：密碼長度至少需要 8 個字元`);
+          continue;
+        }
         existing.displayName = displayName;
         existing.groupName = groupName;
         existing.teamName = teamName;
         if (email) existing.email = email;
         existing.role = role;
         existing.permissionLevel = permissionLevel;
-        if (raw.password && String(raw.password).trim().length >= 8) {
-          existing.demoPass = String(raw.password).trim();
-        }
+        if (rawPwd) existing.demoPass = rawPwd;
         updated += 1;
       } else {
         const pwd = raw.password && String(raw.password).trim() ? String(raw.password).trim() : 'Member@2026';

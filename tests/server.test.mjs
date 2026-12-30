@@ -1269,6 +1269,27 @@ describe('dt-portal-online server & security suite', () => {
     assert.equal(u1.displayName, '匯入成員一（已更新）');
     assert.equal(u1.teamName, '第2組');
 
+    // Regression (v2.3.1): invalid password on update must NOT partially mutate existing user
+    const impBadPwd = await req('/api/users/import', {
+      method: 'POST',
+      cookie: admin.cookie,
+      csrf: admin.csrf,
+      body: {
+        duplicateMode: 'update',
+        users: [
+          { username: 'imp_user_1', displayName: '不該被改寫的姓名', groupName: '技術group 8', teamName: '第2組', role: 'leader', permissionLevel: 2, password: '123' },
+        ],
+      },
+    });
+    assert.equal(impBadPwd.res.status, 200);
+    assert.equal(impBadPwd.json.updated, 0);
+    assert.equal(impBadPwd.json.errors.length, 1);
+    assert.equal(
+      impBadPwd.json.bootstrap.allUsers.find((u) => u.username === 'imp_user_1').displayName,
+      '匯入成員一（已更新）',
+      'Invalid password row must not partially update displayName'
+    );
+
     // Cannot delete self
     const selfDel = await req('/api/users/u_admin', { method: 'DELETE', cookie: admin.cookie, csrf: admin.csrf });
     assert.equal(selfDel.res.status, 400);

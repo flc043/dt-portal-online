@@ -415,7 +415,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const method = req.method.toUpperCase();
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: 'server', version: '2.3.0' });
+    return sendJson(res, 200, { ok: true, mode: 'server', version: '2.3.1' });
   }
 
   // Login (no prior session required)
@@ -1189,14 +1189,18 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
               continue;
             }
           }
-          updateStmt.run(displayName, groupName, teamName, email || existing.email, role, permissionLevel, existing.id);
+          let nextPwdHash = null;
           if (raw.password && String(raw.password).trim()) {
             const pwdErr = validatePasswordStrength(String(raw.password));
             if (pwdErr) {
               errors.push(`第 ${rowNum} 列（${username}）：${pwdErr}`);
               continue;
             }
-            db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(String(raw.password)), existing.id);
+            nextPwdHash = hashPassword(String(raw.password));
+          }
+          updateStmt.run(displayName, groupName, teamName, email || existing.email, role, permissionLevel, existing.id);
+          if (nextPwdHash) {
+            db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(nextPwdHash, existing.id);
           }
           updated += 1;
         } else {
