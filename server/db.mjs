@@ -309,7 +309,7 @@ function seedInitialData(db, adminInitPassword) {
     insertSetting.run('deptName', DEPT_NAME);
     insertSetting.run('subtitle', DEFAULT_SITE_TEXT.subtitle);
     insertSetting.run('updatedBy', DEFAULT_SITE_TEXT.updatedBy);
-    insertSetting.run('version', '2.3.1');
+    insertSetting.run('version', '2.3.2');
 
     const insertUser = db.prepare(`
       INSERT INTO users (id, username, display_name, group_name, team_name, email, role, permission_level, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
@@ -422,7 +422,7 @@ function seedInitialData(db, adminInitPassword) {
 
 export function getPortalSettings(db) {
   const rows = db.prepare('SELECT key, value FROM settings').all();
-  const obj = { ...DEFAULT_SITE_TEXT, version: '2.3.1' };
+  const obj = { ...DEFAULT_SITE_TEXT, version: '2.3.2' };
   for (const r of rows) obj[r.key] = r.value;
   return obj;
 }

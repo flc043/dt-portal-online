@@ -3,6 +3,11 @@
 All notable changes to `dt-portal-online` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) and [Semantic Versioning](https://semver.org/lang/zh-TW/).
 
+## [2.3.2] - 2026-12-30
+### Added
+- **新增「測試系統通知」按鈕（展示模式與伺服器模式皆可用）**：
+  - 於「通知中心」與「個人設定」彈窗新增一鍵「測試系統通知」按鈕與即時權限狀態提示；在 `https://` 線上展示模式或 `http://localhost` 環境點擊即可請求授權並立即跳出 Windows 原生右下角桌面通知。
+
 ## [2.3.1] - 2026-12-30
 ### Fixed
 - **修復 Excel 批次更新密碼驗證順序缺陷（`POST /api/users/import` 與離線展示模式）**：先驗證選填密碼強度再寫入成員資料，避免密碼格式不符時仍部分改寫成員姓名／群組。

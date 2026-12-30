@@ -12,12 +12,12 @@
   <meta name="referrer" content="no-referrer" />
   <title>技術部作業平台</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <link rel="stylesheet" href="./styles.css?v=2.3.1" />
-  <script src="./roster.js?v=2.3.1" defer></script>
-  <script src="./site-text.js?v=2.3.1" defer></script>
-  <script src="./api.js?v=2.3.1" defer></script>
-  <script src="./excel-import.js?v=2.3.1" defer></script>
-  <script src="./app.js?v=2.3.1" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=2.3.2" />
+  <script src="./roster.js?v=2.3.2" defer></script>
+  <script src="./site-text.js?v=2.3.2" defer></script>
+  <script src="./api.js?v=2.3.2" defer></script>
+  <script src="./excel-import.js?v=2.3.2" defer></script>
+  <script src="./app.js?v=2.3.2" defer></script>
 </head>
 <body>
   <div id="toastStack" class="toast-stack" aria-live="polite" aria-atomic="true"></div>
@@ -376,6 +376,7 @@
     <div class="dialog-head">
       <h3>通知中心</h3>
       <div class="row-actions">
+        <button type="button" class="btn btn-ghost btn-xs" data-test-desktop-notif="1">測試系統通知</button>
         <button type="button" id="btnMarkAllRead" class="btn btn-ghost btn-xs">全部已讀</button>
         <button type="button" class="icon-close" data-close-dialog="notifDialog" aria-label="關閉">✕</button>
       </div>
@@ -392,12 +393,14 @@
     <form id="prefsForm" class="jp-form">
       <h4 class="dialog-subhead">作業提醒偏好</h4>
       <label class="check-row"><input type="checkbox" id="prefPopup" /> 登入與期間自動彈出未交提醒</label>
-      <label class="check-row"><input type="checkbox" id="prefDesktop" /> 啟用瀏覽器桌面通知</label>
+      <label class="check-row"><input type="checkbox" id="prefDesktop" /> 啟用瀏覽器桌面通知（Windows 右下角系統通知）</label>
+      <p id="desktopNotifStatus" class="dialog-meta"></p>
       <div class="jp-field">
         <label for="prefDays">提前提醒天數（1–14 天）</label>
         <input id="prefDays" type="number" min="1" max="14" value="3" />
       </div>
-      <div class="dialog-foot">
+      <div class="dialog-foot dialog-foot--split">
+        <button type="button" class="btn btn-ghost btn-sm" data-test-desktop-notif="1">測試系統通知</button>
         <button type="submit" class="btn btn-primary btn-sm">儲存偏好</button>
       </div>
     </form>

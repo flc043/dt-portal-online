@@ -286,7 +286,7 @@
     roleBadge.className = `perm-pill ${superAdmin ? 'perm-pill--super' : webAdmin ? 'perm-pill--admin' : canManageContent ? 'perm-pill--editor' : ''}`;
 
     const modeTag = boot.mode === 'demo' ? '展示模式' : '';
-    $('footerMeta').textContent = `${settings.deptName || '技術部'} · v${settings.version || '2.3.1'}${modeTag ? ` · ${modeTag}` : ''}`;
+    $('footerMeta').textContent = `${settings.deptName || '技術部'} · v${settings.version || '2.3.2'}${modeTag ? ` · ${modeTag}` : ''}`;
 
     // 依 4 級權限顯示／隱藏入口：
     // - 權限 4（最高權限）：可編輯全站模板文字與設定權限 4
@@ -1902,6 +1902,69 @@
       openTaskDetail(btn.dataset.reminderOpenTask);
     });
 
+    const updateDesktopNotifStatus = () => {
+      const el = $('desktopNotifStatus');
+      if (!el) return;
+      if (globalThis.location?.protocol === 'file:') {
+        el.textContent = '目前為本機檔案開啟模式（file://），瀏覽器安全政策不開放系統通知；請改用 https:// 或本機伺服器開啟。';
+        return;
+      }
+      if (!('Notification' in globalThis)) {
+        el.textContent = '目前瀏覽器不支援系統桌面通知功能。';
+        return;
+      }
+      const p = Notification.permission;
+      if (p === 'granted') el.textContent = '通知狀態：已授權（點擊「測試系統通知」即可從 Windows 右下角彈出測試卡片）。';
+      else if (p === 'denied') el.textContent = '通知狀態：已被瀏覽器封鎖（請點網址列左側鎖頭圖示將「通知」改為允許）。';
+      else el.textContent = '通知狀態：尚未授權（點擊「測試系統通知」時瀏覽器會詢問是否允許）。';
+    };
+
+    const triggerTestDesktopNotification = async () => {
+      if (globalThis.location?.protocol === 'file:') {
+        toast('本機直接雙擊開啟（file://）受瀏覽器安全限制無法彈出系統通知，請使用線上網址或啟動本地伺服器測試。', 'error');
+        updateDesktopNotifStatus();
+        return;
+      }
+      if (!('Notification' in globalThis)) {
+        toast('目前使用的瀏覽器不支援桌面系統通知。', 'error');
+        updateDesktopNotifStatus();
+        return;
+      }
+      let perm = Notification.permission;
+      if (perm === 'default') {
+        try {
+          perm = await Notification.requestPermission();
+        } catch (_) {
+          perm = Notification.permission;
+        }
+      }
+      updateDesktopNotifStatus();
+      if (perm !== 'granted') {
+        toast('瀏覽器尚未允許通知，請點網址列左側圖示開啟「通知」權限後再試。', 'error');
+        return;
+      }
+      try {
+        const userName = state.boot?.user?.displayName || '同仁';
+        const notif = new Notification(`${siteText('deptName')}作業平台・系統通知測試`, {
+          body: `${userName} 您好！這是一則 Windows 系統桌面通知測試，點擊通知可回到平台視窗。`,
+          icon: './favicon.svg',
+          tag: `dt-portal-test-${Date.now()}`,
+        });
+        notif.onclick = () => {
+          globalThis.focus();
+          notif.close();
+        };
+        toast('已送出 Windows 系統通知！若未看到請檢查右下角通知中心或是否開啟勿擾模式。');
+      } catch (err) {
+        toast(err?.message || '無法顯示系統通知', 'error');
+      }
+    };
+
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-test-desktop-notif]');
+      if (btn) triggerTestDesktopNotification();
+    });
+
     // 個人設定與密碼
     $('btnSettings').addEventListener('click', () => {
       const u = state.boot.user;
@@ -1910,6 +1973,7 @@
       $('prefDays').value = String(u.remindDays ?? 3);
       $('oldPwd').value = '';
       $('newPwd').value = '';
+      updateDesktopNotifStatus();
       openDialog('settingsDialog');
     });
 
