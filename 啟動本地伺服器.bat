@@ -4,7 +4,7 @@ setlocal
 cd /d "%~dp0"
 
 echo ================================================
-echo   技術部內網作業追蹤系統 - 本地伺服器啟動工具
+echo   技術部作業平台 - 本地伺服器啟動工具
 echo ================================================
 echo.
 
@@ -19,7 +19,7 @@ if errorlevel 1 (
 
 node -e "const [maj, min] = process.versions.node.split('.').map(Number); process.exit(maj > 22 || (maj === 22 && min >= 5) ? 0 : 1)"
 if errorlevel 1 (
-  echo [錯誤] 目前 Node.js 版本過舊（需要 Node.js 22.5.0 以上以支援內建 SQLite）。
+  echo [錯誤] 目前 Node.js 版本過舊（需要 Node.js 22.5.0 以上）。
   node -v
   echo 請至 https://nodejs.org/ 更新至 Node.js 22 LTS 以上版本。
   echo.
@@ -27,14 +27,9 @@ if errorlevel 1 (
   exit /b 1
 )
 
-if "%HOST%"=="" set HOST=127.0.0.1
-if "%PORT%"=="" set PORT=3000
-
-echo 正在啟動本地伺服器：http://%HOST%:%PORT%
-echo 提示：若要讓同區網同事連線，可將本檔內的 HOST 改為 0.0.0.0
-echo 提示：關閉此視窗即可停止伺服器。
+echo 提示：系統會自動讀取本資料夾內的 .env 設定檔（含 PORT、HOST、DATABASE_URL）。
+echo 提示：請保持此視窗開啟（可最小化），關閉此視窗即停止伺服器。
 echo.
 
-start "" /b cmd /c "timeout /t 2 /nobreak >nul && start http://127.0.0.1:%PORT%"
 node server/index.mjs
 pause
