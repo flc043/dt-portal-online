@@ -3,6 +3,14 @@
 All notable changes to `dt-portal-online` will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/) and [Semantic Versioning](https://semver.org/lang/zh-TW/).
 
+## [2.5.0] - 2026-12-30
+### Added
+- **新增「純 XAMPP（PHP 8.1+）」正式後端版本（免裝 Node.js、丟進 `C:\xampp\htdocs\dt-portal\` 即上線）**：
+  - 新增 `php-api/`（`index.php`、`db.php`、`auth.php`、`roster.php`、`site_text.php`、`config.example.php` 與三組安全 `.htaccess`），100% 完整支援所有既有功能、四層組織圖、四級網頁權限、Excel 批次匯入、公告網址、免審核即完成與安全防護（PDO 參數化查詢、HttpOnly Cookie、CSRF、暴力破解限流）。
+  - 單一 PHP 後端同時支援 **MySQL／MariaDB（XAMPP 內建）**、**PostgreSQL（pgAdmin4）** 與 **SQLite** 三種 PDO 資料庫引擎。
+  - 升級前端 `public/api.js` 採用子目錄相對路徑 `./api/...` 並自動探測 `./api/index.php?route=...`，即使掛在 `http://筆電IP/dt-portal/` 或未開 `mod_rewrite` 也能零衝突與同事網站共存。
+  - 新增完整步驟文件 **`純XAMPP上架教學指南.md`** 與即用型壓縮包 **`dt-portal-xampp-php-v2.5.0.zip`**。
+
 ## [2.4.0] - 2026-12-30
 ### Added
 - **支援 PostgreSQL（pgAdmin4 相容）＋ SQLite 雙引擎自動切換**：

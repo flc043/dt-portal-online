@@ -310,7 +310,7 @@ function seedInitialData(db, adminInitPassword) {
     insertSetting.run('deptName', DEPT_NAME);
     insertSetting.run('subtitle', DEFAULT_SITE_TEXT.subtitle);
     insertSetting.run('updatedBy', DEFAULT_SITE_TEXT.updatedBy);
-    insertSetting.run('version', '2.4.0');
+    insertSetting.run('version', '2.5.0');
 
     const insertUser = db.prepare(`
       INSERT INTO users (id, username, display_name, group_name, team_name, email, role, permission_level, password_hash, active, notify_popup, notify_desktop, remind_days, created_at)
@@ -559,7 +559,7 @@ export async function initPostgresSchemaAndSeed(adapter, adminInitPassword = 'Ad
     await tx.run(upsertSetting, ['deptName', DEPT_NAME]);
     await tx.run(upsertSetting, ['subtitle', DEFAULT_SITE_TEXT.subtitle]);
     await tx.run(upsertSetting, ['updatedBy', DEFAULT_SITE_TEXT.updatedBy]);
-    await tx.run(upsertSetting, ['version', '2.4.0']);
+    await tx.run(upsertSetting, ['version', '2.5.0']);
 
     const roster = generateTechDeptRoster();
     for (const u of roster) {
@@ -693,7 +693,7 @@ export async function initDatabaseAdapter({
 
 export async function getPortalSettings(db) {
   const rows = await db.all('SELECT key, value FROM settings');
-  const obj = { ...DEFAULT_SITE_TEXT, version: '2.4.0' };
+  const obj = { ...DEFAULT_SITE_TEXT, version: '2.5.0' };
   for (const r of rows) obj[r.key] = r.value;
   return obj;
 }

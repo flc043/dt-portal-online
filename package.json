@@ -1,6 +1,6 @@
 {
   "name": "dt-portal-online",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "description": "技術部線上作業追蹤與個人化通知系統（日系簡約版面、站內模糊搜尋、四層組織圖與四級網頁權限分離）",
   "type": "module",
   "private": true,
@@ -10,7 +10,9 @@
   "scripts": {
     "start": "node server/index.mjs",
     "dev": "node --watch server/index.mjs",
-    "test": "node --test tests/server.test.mjs"
+    "test": "node --test tests/server.test.mjs",
+    "test:php": "node --test tests/php-api.test.mjs",
+    "test:all": "node --test tests/server.test.mjs tests/php-api.test.mjs"
   },
   "dependencies": {
     "pg": "^8.23.1"

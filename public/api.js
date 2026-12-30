@@ -87,7 +87,7 @@
     return {
       settings: {
         ...DEFAULT_SITE_TEXT,
-        version: '2.4.0',
+        version: '2.5.0',
       },
       users,
       tasks: [
@@ -273,7 +273,7 @@
       mode: 'demo',
       user: pubUser,
       csrfToken: 'demo',
-      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}), version: '2.4.0' },
+      settings: { ...DEFAULT_SITE_TEXT, ...(db.settings || {}), version: '2.5.0' },
       members: activeMembers,
       tasks,
       notifications: db.notifications.filter(
@@ -300,8 +300,18 @@
   class PortalApiClient {
     constructor() {
       this.mode = 'detecting'; // 'server' | 'demo'
+      this.apiStyle = 'rest'; // 'rest' | 'php-query'
       this.csrfToken = '';
       this.publicSettings = { ...DEFAULT_SITE_TEXT };
+    }
+
+    /** 將標準 /api/... 路徑依目前伺服器型態轉為子目錄友善的相對 URL */
+    resolveApiUrl(path) {
+      const normalized = path.startsWith('/') ? path : `/${path}`;
+      if (this.apiStyle === 'php-query') {
+        return `./api/index.php?route=${encodeURIComponent(normalized)}`;
+      }
+      return `.${normalized}`;
     }
 
     /** 取得未登入前也能使用的公開網站顯示文字（供登入頁渲染用） */
@@ -313,24 +323,31 @@
       return { ...DEFAULT_SITE_TEXT, ...(this.publicSettings || {}) };
     }
 
-    /** 自動偵測執行模式：file:// 直接進入 demo，否則探測 /api/health 決定 server 或 demo */
+    /** 自動偵測執行模式：file:// 直接進入 demo，否則依序探測 ./api/health 與 ./api/index.php（純 XAMPP 相容） */
     async detectMode() {
       if (globalThis.location?.protocol === 'file:') {
         this.mode = 'demo';
         return 'demo';
       }
-      try {
-        const res = await fetch('/api/health', { cache: 'no-store' });
-        const ct = res.headers.get('content-type') || '';
-        if (res.ok && ct.includes('application/json')) {
-          const data = await res.json();
-          if (data?.ok && data?.mode === 'server') {
-            this.mode = 'server';
-            return 'server';
+      const probes = [
+        { style: 'rest', url: './api/health' },
+        { style: 'php-query', url: './api/index.php?route=%2Fapi%2Fhealth' },
+      ];
+      for (const probe of probes) {
+        try {
+          const res = await fetch(probe.url, { cache: 'no-store' });
+          const ct = res.headers.get('content-type') || '';
+          if (res.ok && ct.includes('application/json')) {
+            const data = await res.json();
+            if (data?.ok && data?.mode === 'server') {
+              this.mode = 'server';
+              this.apiStyle = probe.style;
+              return 'server';
+            }
           }
+        } catch {
+          // try next probe
         }
-      } catch {
-        // Fall back to static/offline demo mode
       }
       this.mode = 'demo';
       return 'demo';
@@ -340,7 +357,7 @@
     const headers = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (method !== 'GET' && this.csrfToken) headers['X-CSRF-Token'] = this.csrfToken;
-    const res = await fetch(path, {
+    const res = await fetch(this.resolveApiUrl(path), {
       method,
       headers,
       credentials: 'same-origin',

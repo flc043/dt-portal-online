@@ -1320,7 +1320,7 @@ describe('dt-portal-online server & security suite', () => {
     const health = await req('/api/health');
     assert.equal(health.res.status, 200);
     assert.equal(health.json.dbEngine, 'sqlite');
-    assert.equal(health.json.version, '2.4.0');
+    assert.equal(health.json.version, '2.5.0');
 
     // 3. Verify initDatabaseAdapter with a PostgreSQL Pool initializes schema & seeds 120 users in a transaction
     const queries = [];

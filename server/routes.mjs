@@ -395,7 +395,7 @@ export async function handleApiRequest(req, res, { db, rateLimiter, cookieSecure
   const method = req.method.toUpperCase();
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, mode: 'server', version: '2.4.0', dbEngine: db.dialect || 'sqlite' });
+    return sendJson(res, 200, { ok: true, mode: 'server', version: '2.5.0', dbEngine: db.dialect || 'sqlite' });
   }
 
   // Login (no prior session required)

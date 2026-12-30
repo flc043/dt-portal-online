@@ -1,0 +1,5 @@
+# 僅允許透過 api/index.php 存取，禁止直接瀏覽設定檔與內部模組
+Options -Indexes
+<FilesMatch "^(config|config\.example|db|auth|roster|site_text)\.php$">
+  Require all denied
+</FilesMatch>
